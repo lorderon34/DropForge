@@ -141,6 +141,19 @@ h1 em { color: var(--purple); font-style: normal; }
 .button-secondary:hover { background: var(--surface-raised); border-color: var(--purple); }
 .hero-note { margin-top: 15px; color: var(--muted); font-size: 0.85rem; }
 .hero-note a { text-underline-offset: 3px; }
+.download-stats {
+  display: grid;
+  justify-items: start;
+  gap: 8px;
+  margin-top: 20px;
+}
+.download-stats a { max-width: 100%; }
+.download-stats img { height: auto; min-height: 28px; }
+.download-stats p {
+  max-width: 32rem;
+  color: var(--muted);
+  font-size: 0.875rem;
+}
 
 .preview {
   position: relative;

@@ -1,5 +1,9 @@
 # DropForge
 
+[![Windows ZIP downloads across all releases on GitHub](https://img.shields.io/github/downloads/lorderon34/DropForge/DropForge-Windows.zip?style=for-the-badge&label=Downloads&labelColor=211b2d&color=86f4c7&displayAssetName=false&cacheSeconds=3600)](https://github.com/lorderon34/DropForge/releases)
+
+Total downloads of `DropForge-Windows.zip` across GitHub releases. Updates automatically, with a cache delay.
+
 DropForge is an independent desktop app based on [Twitch Drops Miner by DevilXD](https://github.com/DevilXD/TwitchDropsMiner), under the [MIT License](LICENSE). It automates timed Twitch Drops and adds a campaign agenda, session planner, game profiles, an achievement journal, and a floating Mini HUD.
 
 [Explore the project and download DropForge for Windows](https://lorderon34.github.io/DropForge/).
