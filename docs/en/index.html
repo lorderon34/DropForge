@@ -118,14 +118,28 @@
     <section class="getting-started container" id="get-started" aria-labelledby="get-started-title">
       <div class="start-card">
         <div>
-          <h2 id="get-started-title">Get started</h2>
-          <ol>
-            <li>Download the Windows ZIP and extract it to a folder where you can write files.</li>
-            <li>Open <code>DropForge.exe</code> and use <strong>Settings → Twitch Account</strong> to sign in through your browser.</li>
-            <li>Browse campaigns and prioritize the games you want to follow.</li>
+          <h2 id="get-started-title">First-time setup</h2>
+          <p>Follow these steps on Windows. Have access to your Twitch account, your game account, and a compatible browser such as Chrome, Edge, or Brave.</p>
+          <ol class="setup-steps">
+            <li><h3>Download and extract the app</h3><p>Use <a href="https://github.com/lorderon34/DropForge/releases/latest/download/DropForge-Windows.zip">Download for Windows</a>. In File Explorer, right-click <code>DropForge-Windows.zip</code>, choose <strong>Extract All</strong>, and select a folder where you can write files. Open the extracted folder to run the app.</p></li>
+            <li><h3>Open DropForge and choose your language</h3><p>Run <code>DropForge.exe</code>. Open <strong>Settings → Preferences → Language</strong> to choose your language, then close and reopen the app to apply it. If the interface is in Portuguese, use <strong>Configurações → Preferências → Idioma</strong> and select <strong>English</strong>. Sign-in may open a browser automatically at startup.</p></li>
+            <li><h3>Connect your Twitch account</h3><p>Open <strong>Settings → Twitch account</strong>. Sign in in the Twitch window opened by the app and complete any requested email or two-factor verification. Keep that window open until sign-in finishes. Return to DropForge and check for <strong>Logged in</strong>. If sign-in is interrupted, use <strong>Continue sign-in</strong> when the button is available and follow the messages in <strong>Output</strong> on the Main tab.</p></li>
+            <li><h3>Link your game account</h3><p>Open <a href="https://www.twitch.tv/drops/campaigns">Twitch Drops campaigns</a> using the same account. Choose your campaign and follow its link to connect your game or publisher account. Complete the linking process and check that campaign's requirements, dates, and eligible channels.</p></li>
+            <li><h3>Load campaigns</h3><p>Return to <strong>Settings → Games</strong> and click <strong>Apply and reload campaigns</strong>. Wait for loading to finish and check <strong>Inventory</strong>. Game search uses the loaded campaigns. Availability depends on the campaigns and your account.</p></li>
+            <li><h3>Build your priority list</h3><p>In <strong>Settings → Games → Find games</strong>, type a name, select a result, and click <strong>Prioritize</strong>. Repeat for other games. In <strong>Priority</strong>, use <strong>Top</strong>, <strong>Up</strong>, <strong>Down</strong>, and <strong>End</strong> to set the order. Select a game and click <strong>Remove selected</strong> to remove its priority. Use <strong>Exclude</strong> to ignore a game, and remove it from that list when you want to collect again.</p></li>
+            <li><h3>Choose how to collect</h3><p>Under <strong>Priority mode</strong>, the default <strong>Priority list only</strong> option requires at least one game in your priority list. To also consider other eligible games, choose <strong>Ending soonest</strong> or <strong>Low availability first</strong>. Click <strong>Apply and reload campaigns</strong> after changing the lists and mode.</p></li>
+            <li><h3>Check that collection has started</h3><p>On the <strong>Main</strong> tab, check the selected channel, game, reward, and progress. Collection starts automatically when an eligible campaign and an online channel are available. Allow a few minutes for progress updates. Keep the app running, your computer awake, and your internet connection active.</p></li>
+            <li><h3>Track and confirm rewards</h3><p>Open the <strong>Mini HUD</strong> to follow progress in a smaller window. Confirmed claims appear in the <strong>Achievement Journal</strong>. Also check your <a href="https://www.twitch.tv/drops/inventory">Twitch Drops inventory</a> and follow the campaign instructions to receive or use the reward in the game.</p></li>
+            <li><h3>Prepare for your next session</h3><p>Optionally, enter a name under <strong>Game profiles</strong> and click <strong>Save current</strong>. Select the profile and click <strong>Apply</strong> to restore its lists later. Under <strong>Preferences</strong>, adjust notifications, dark mode, and startup options. When finished, close the app normally and keep its folder to reuse your settings and saved session.</p></li>
           </ol>
         </div>
-        <aside aria-label="Project feedback">
+        <aside class="setup-help" aria-label="First-time setup help">
+          <h3>If collection cannot start</h3>
+          <details><summary>The sign-in browser did not open</summary><p>Check that Chrome, Edge, or Brave is installed and read the message in Output. After resolving the problem, use Continue sign-in when available or restart DropForge.</p></details>
+          <details><summary>Search is empty or a game is missing</summary><p>Confirm sign-in and your linked game account, clear the search, and reload campaigns. Check Twitch for a campaign available to your account and confirm that it has started.</p></details>
+          <details><summary>The app is waiting</summary><p>Check Priority, Exclude, your chosen mode, and the campaign deadline. Open Diagnostics on the Main tab to see the reasons. If no eligible channel is online, wait for one to become available.</p></details>
+          <details><summary>Progress is not moving</summary><p>Check Output and Diagnostics. Progress updates can take time. Watching another stream on the same Twitch account while DropForge collects can interfere with tracking. Also check your connection and campaign status.</p></details>
+          <details><summary>How to update later</summary><p>Close DropForge, download and extract the new ZIP, and replace the executable in your installation. Keep your local settings and session files to reuse them.</p></details>
           <h3>Help improve DropForge</h3>
           <p>Report a problem or suggest an improvement in the repository.</p>
           <a href="https://github.com/lorderon34/DropForge/issues">Send feedback on GitHub <span aria-hidden="true">↗</span></a>

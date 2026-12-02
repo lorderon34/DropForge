@@ -118,14 +118,28 @@
     <section class="getting-started container" id="comecar" aria-labelledby="comecar-titulo">
       <div class="start-card">
         <div>
-          <h2 id="comecar-titulo">Como começar</h2>
-          <ol>
-            <li>Baixe o ZIP para Windows e extraia os arquivos em uma pasta onde você possa gravar.</li>
-            <li>Abra <code>DropForge.exe</code> e entre pelo navegador em <strong>Configurações → Conta Twitch</strong>.</li>
-            <li>Veja as campanhas e priorize os jogos que você quer acompanhar.</li>
+          <h2 id="comecar-titulo">Primeira configuração</h2>
+          <p>Siga estes passos no Windows. Tenha acesso à sua conta Twitch, à conta do jogo e a um navegador compatível, como Chrome, Edge ou Brave.</p>
+          <ol class="setup-steps">
+            <li><h3>Baixe e extraia o programa</h3><p>Use <a href="https://github.com/lorderon34/DropForge/releases/latest/download/DropForge-Windows.zip">Baixar para Windows</a>. No Explorador de Arquivos, clique com o botão direito em <code>DropForge-Windows.zip</code>, escolha <strong>Extrair Tudo</strong> e selecione uma pasta onde você possa gravar. Abra a pasta extraída para executar o aplicativo.</p></li>
+            <li><h3>Abra o DropForge e escolha o idioma</h3><p>Execute <code>DropForge.exe</code>. Se a interface estiver em inglês, abra <strong>Settings → Preferences → Language</strong>, escolha <strong>Português</strong> e feche e abra o programa para aplicar. O login pode abrir o navegador automaticamente durante a inicialização.</p></li>
+            <li><h3>Conecte sua conta Twitch</h3><p>Abra <strong>Configurações → Conta Twitch</strong>. Na janela da Twitch aberta pelo aplicativo, entre com sua conta e conclua as verificações de e-mail ou autenticação em duas etapas, se solicitadas. Mantenha essa janela aberta até terminar. Volte ao DropForge e confira o estado <strong>Conectado</strong>. Se o login for interrompido, use <strong>Continuar login</strong> quando o botão estiver disponível e siga as mensagens em <strong>Saída</strong>, na Tela Principal.</p></li>
+            <li><h3>Vincule a conta do jogo</h3><p>Abra as <a href="https://www.twitch.tv/drops/campaigns">campanhas de Drops na Twitch</a> com a mesma conta. Escolha a campanha desejada e siga o link de conexão com a conta da desenvolvedora ou do jogo. Conclua a vinculação e confira os requisitos, as datas e os canais elegíveis daquela campanha.</p></li>
+            <li><h3>Carregue as campanhas</h3><p>Volte a <strong>Configurações → Jogos</strong> e clique em <strong>Aplicar e recarregar campanhas</strong>. Aguarde o carregamento e consulte o <strong>Inventário</strong>. A busca de jogos usa as campanhas carregadas. A disponibilidade depende das campanhas e da sua conta.</p></li>
+            <li><h3>Monte sua lista de prioridade</h3><p>Em <strong>Configurações → Jogos → Buscar jogos</strong>, digite o nome, selecione o resultado e clique em <strong>Priorizar</strong>. Repita para outros jogos. Na lista <strong>Prioridade</strong>, use <strong>Topo</strong>, <strong>Subir</strong>, <strong>Descer</strong> e <strong>Fim</strong> para definir a ordem. Para retirar um jogo, selecione-o e clique em <strong>Remover seleção</strong>. Use <strong>Excluir</strong> para ignorar um jogo, e remova-o dessa lista quando quiser coletar novamente.</p></li>
+            <li><h3>Escolha como coletar</h3><p>Em <strong>Estratégia de coleta</strong>, a opção inicial <strong>Somente jogos prioritários</strong> exige pelo menos um jogo na lista de prioridade. Para considerar também outros jogos elegíveis, escolha <strong>Campanhas que acabam antes</strong> ou <strong>Menor disponibilidade</strong>. Clique em <strong>Aplicar e recarregar campanhas</strong> após ajustar as listas e a estratégia.</p></li>
+            <li><h3>Confira o início da coleta</h3><p>Na <strong>Tela Principal</strong>, confira o canal selecionado, o jogo, a recompensa e o progresso. Com uma campanha elegível e um canal online, a coleta começa automaticamente. Aguarde alguns minutos para observar as atualizações. Mantenha o aplicativo aberto, o computador acordado e a conexão com a internet ativa.</p></li>
+            <li><h3>Acompanhe e confirme as recompensas</h3><p>Abra o <strong>Mini HUD</strong> para acompanhar o progresso em uma janela menor. As coletas confirmadas aparecem no <strong>Diário de Conquistas</strong>. Confira também o <a href="https://www.twitch.tv/drops/inventory">inventário de Drops da Twitch</a> e siga as instruções da campanha para receber ou usar a recompensa dentro do jogo.</p></li>
+            <li><h3>Salve uma rotina para as próximas sessões</h3><p>Opcionalmente, em <strong>Perfis de jogos</strong>, digite um nome e clique em <strong>Salvar atuais</strong>. Para restaurar as listas, selecione o perfil e clique em <strong>Aplicar</strong>. Em <strong>Preferências</strong>, ajuste as notificações, o modo escuro e a inicialização com o sistema. Ao terminar, feche o aplicativo normalmente e mantenha sua pasta para reutilizar as configurações e a sessão salva.</p></li>
           </ol>
         </div>
-        <aside aria-label="Feedback do projeto">
+        <aside class="setup-help" aria-label="Ajuda na primeira configuração">
+          <h3>Se algo impedir a coleta</h3>
+          <details><summary>O navegador de login não abriu</summary><p>Confira se Chrome, Edge ou Brave está instalado e consulte a mensagem em Saída. Após resolver o problema, use Continuar login quando disponível ou reinicie o DropForge.</p></details>
+          <details><summary>A busca está vazia ou o jogo não aparece</summary><p>Confirme o login e a vinculação da conta do jogo, limpe a busca e recarregue as campanhas. Verifique na Twitch se existe uma campanha disponível para sua conta e se ela já começou.</p></details>
+          <details><summary>O aplicativo está em espera</summary><p>Confira as listas Prioridade e Excluir, a estratégia escolhida e o prazo da campanha. Na Tela Principal, abra Diagnóstico para consultar os motivos. Se nenhum canal elegível estiver online, aguarde um canal disponível.</p></details>
+          <details><summary>O progresso não avança</summary><p>Consulte Saída e Diagnóstico. O progresso pode demorar a atualizar. Assistir a outra transmissão na mesma conta Twitch enquanto o DropForge coleta pode interferir no acompanhamento. Confira também sua conexão e o estado da campanha.</p></details>
+          <details><summary>Como atualizar depois</summary><p>Feche o DropForge, baixe o novo ZIP, extraia-o e substitua o executável da instalação. Preserve os arquivos locais de configurações e sessão para reutilizá-los.</p></details>
           <h3>Algo pode melhorar?</h3>
           <p>Conte o que aconteceu ou proponha uma mudança no repositório.</p>
           <a href="https://github.com/lorderon34/DropForge/issues">Enviar feedback no GitHub <span aria-hidden="true">↗</span></a>

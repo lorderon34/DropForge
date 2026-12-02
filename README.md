@@ -36,6 +36,8 @@ Every several seconds, the application pretends to watch a particular stream by 
 
 ### Usage:
 
+Follow the complete first-time setup guide, including browser sign-in, game account linking, priorities, and troubleshooting. [English guide](https://lorderon34.github.io/DropForge/en/#get-started) · [Guia em português](https://lorderon34.github.io/DropForge/#comecar).
+
 - Download `DropForge-Windows.zip` from the [latest DropForge release](https://github.com/lorderon34/DropForge/releases/latest), extract it to a writable folder, and run `DropForge.exe`.
 - Run it and login/connect the miner to your Twitch account by using the in-app login form.
 - After a successful login, the app should fetch a list of all available campaigns and games you can mine drops for - you can then select and add games of choice to the Priority List available on the Settings tab, and then press on the `Reload` button to start processing. It will fetch a list of all applicable streams it can watch, and start mining right away. You can also manually switch to a different channel as needed.
