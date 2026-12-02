@@ -224,6 +224,14 @@ h3 { font-size: 1.05rem; line-height: 1.28; }
 .setup-steps li::marker { color: var(--mint); font-weight: 700; }
 .setup-steps a { text-underline-offset: 3px; }
 .setup-steps code { overflow-wrap: anywhere; }
+.setup-image { margin-top: 14px; }
+.setup-image img {
+  width: 100%;
+  height: auto;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+.setup-image figcaption { margin-top: 4px; font-size: 0.875rem; }
 .setup-help details { padding-block: 14px; border-bottom: 1px solid var(--line); }
 .setup-help summary { cursor: pointer; color: var(--text); font-weight: 600; }
 .setup-help summary:focus-visible { outline: 2px solid var(--mint); outline-offset: 4px; }
