@@ -58,6 +58,7 @@ from deadline_radar import (
 )
 from diagnostics import diagnose_campaigns
 from priority_actions import add_game_to_priority, remove_game_from_priority
+from preferred_streamer import normalize_preferred_streamer
 from exceptions import MinerException, ExitRequest
 from utils import resource_path, set_root_icon, webopen, task_wrapper, Game, _T
 from window_state import WindowGeometry, parse_window_geometry, window_geometry_is_visible
@@ -1431,12 +1432,23 @@ class ChannelList:
                 buttons_frame,
                 text=_("gui", "channels", "switch"),
                 state="disabled",
-                command=manager._twitch.state_change(State.CHANNEL_SWITCH),
+                command=lambda: manager._twitch.request_channel_switch(),
                 style="Primary.TButton",
             ),
         }
         buttons_frame.grid(column=0, row=0, columnspan=2, sticky="ew", pady=(0, 8))
         self._buttons["switch"].grid(column=0, row=0, sticky="ew")
+        self._favorite_button = ttk.Button(
+            buttons_frame, text=_("gui", "settings", "preferred_streamer", "use_selected"),
+            state="disabled", command=self._use_selected_as_preferred,
+            style="SettingsSmall.TButton",
+        )
+        self._favorite_button.grid(column=1, row=0, sticky="w", padx=(6, 0))
+        self._favorite_label = ttk.Label(buttons_frame, style="Muted.TLabel")
+        self._favorite_label.grid(column=0, row=1, columnspan=2, sticky="w", pady=(5, 0))
+        self.display_preferred_streamer(
+            normalize_preferred_streamer(getattr(manager._twitch.settings, "preferred_streamer", "")) or ""
+        )
         scroll = ttk.Scrollbar(frame, orient="vertical")
         self._table = table = ttk.Treeview(
             frame,
@@ -1530,11 +1542,23 @@ class ChannelList:
             return "break"
 
     def _selected(self, event):
-        selection = self._table.selection()
-        if selection:
-            self._buttons["switch"].config(state="normal")
+        state = "normal" if self._table.selection() else "disabled"
+        self._buttons["switch"].config(state=state)
+        self._favorite_button.config(state=state)
+
+    def _use_selected_as_preferred(self) -> None:
+        channel = self.get_selection()
+        if channel is not None and not self._manager.settings.set_preferred_streamer(channel.login):
+            self._manager.print(_("gui", "settings", "preferred_streamer", "not_saved"))
+
+    def display_preferred_streamer(self, login: str) -> None:
+        if login:
+            self._favorite_label.config(
+                text=_("gui", "settings", "preferred_streamer", "selected").format(login=login)
+            )
+            self._favorite_label.grid()
         else:
-            self._buttons["switch"].config(state="disabled")
+            self._favorite_label.grid_remove()
 
     def configure_theme(self, *, watching_bg: str, watching_fg: str):
         self._font.configure(**dict(self._manager._fonts["default"].actual()))
@@ -3032,6 +3056,9 @@ class SettingsPanel:
         }
         self._close_choice = StringVar(master)
         self.refresh_close_behavior()
+        login = normalize_preferred_streamer(getattr(self._settings, "preferred_streamer", ""))
+        self._preferred_input = StringVar(master, login or "")
+        self._preferred_status = StringVar(master, self._preferred_message("hint"))
         self._game_names: set[str] = set()
         self._game_art: dict[str, URLType] = {}
         self._game_icons: dict[str, PhotoImage] = {}
@@ -3319,6 +3346,29 @@ class SettingsPanel:
             style="SettingsAccent.TButton",
         ).grid(column=3, row=0, sticky="e")
 
+        favor = ttk.Frame(options, style="SettingsBody.TFrame")
+        favor.grid(column=0, row=1, columnspan=4, sticky="ew", pady=(8, 0))
+        favor.columnconfigure(4, weight=1)
+        ttk.Label(favor, text=self._preferred_message("label"), style="SettingsHeading.TLabel").grid(
+            column=0, row=0, sticky="w", padx=(0, 8),
+        )
+        self._preferred_entry = ttk.Entry(favor, textvariable=self._preferred_input, width=25)
+        self._preferred_entry.grid(column=1, row=0, sticky="w")
+        self._preferred_entry.bind("<Return>", self._save_preferred_from_entry)
+        self._preferred_save = ttk.Button(
+            favor, text=self._preferred_message("save"),
+            style="SettingsSmall.TButton", command=self._save_preferred_from_entry,
+        )
+        self._preferred_save.grid(column=2, row=0, padx=(5, 0))
+        self._preferred_clear = ttk.Button(
+            favor, text=self._preferred_message("clear"), style="SettingsSmall.TButton",
+            command=partial(self.set_preferred_streamer, ""),
+        )
+        self._preferred_clear.grid(column=3, row=0, padx=(5, 0))
+        ttk.Label(favor, textvariable=self._preferred_status, style="SettingsMuted.TLabel").grid(
+            column=0, row=1, columnspan=5, sticky="w", pady=(3, 0),
+        )
+
         lists = ttk.Frame(page, style="Page.TFrame")
         lists.grid(column=0, row=1, sticky="nsew")
         lists.rowconfigure(0, weight=1)
@@ -3329,6 +3379,35 @@ class SettingsPanel:
         self._build_game_list(lists, "exclude", 2)
         self._build_profiles(page)
         self._refresh_game_catalog()
+
+    @staticmethod
+    def _preferred_message(key: str, **fields: str) -> str:
+        return _("gui", "settings", "preferred_streamer", key).format(**fields)
+
+    def _save_preferred_from_entry(self, _event=None) -> None:
+        self.set_preferred_streamer(self._preferred_input.get())
+
+    def set_preferred_streamer(self, value: str) -> bool:
+        login = normalize_preferred_streamer(value)
+        if login is None:
+            self._preferred_status.set(self._preferred_message("invalid"))
+            return False
+        previous = getattr(self._settings, "preferred_streamer", "")
+        if login != previous:
+            self._settings.preferred_streamer = login
+            try:
+                self._settings.save()
+            except OSError:
+                self._settings.preferred_streamer = previous
+                self._preferred_status.set(self._preferred_message("not_saved"))
+                return False
+            self._manager._twitch.refresh_preferred_streamer()
+        self._preferred_input.set(login)
+        self._preferred_status.set(self._preferred_message("hint" if login else "cleared"))
+        channels = getattr(self._manager, "channels", None)
+        if channels is not None:
+            channels.display_preferred_streamer(login)
+        return True
 
     def _build_game_catalog(self, parent: ttk.Frame) -> None:
         t = lambda key: _("gui", "settings", "catalog", key)

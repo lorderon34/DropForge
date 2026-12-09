@@ -21,6 +21,7 @@ from gui import GUIManager
 from channel import Channel
 from websocket import WebsocketPool
 from inventory import DropsCampaign
+from preferred_streamer import normalize_preferred_streamer
 from exceptions import (
     ExitRequest,
     GQLException,
@@ -532,6 +533,7 @@ class Twitch:
         self.watching_channel: AwaitableValue[Channel] = AwaitableValue()
         self._watching_task: asyncio.Task[None] | None = None
         self._watching_restart = asyncio.Event()
+        self._manual_channel_id: int | None = None
         # Websocket
         self.websocket = WebsocketPool(self)
         # Maintenance task
@@ -644,6 +646,85 @@ class Twitch:
         """
         self.gui.save(force=force)
         self.settings.save(force=force)
+
+    def _preferred_login(self) -> str:
+        return normalize_preferred_streamer(getattr(self.settings, "preferred_streamer", "")) or ""
+
+    def is_preferred_streamer(self, channel: Channel) -> bool:
+        login = self._preferred_login()
+        return bool(login and getattr(channel, "login", "").lower() == login)
+
+    def refresh_preferred_streamer(self) -> None:
+        # A fetch already in flight uses the new setting when it resolves the
+        # favorite. Login/inventory startup will discover it in the normal flow.
+        if self.wanted_games and self._state in (State.IDLE, State.CHANNEL_SWITCH):
+            self.change_state(State.CHANNELS_FETCH)
+
+    def request_channel_switch(self) -> None:
+        """A deliberate selection overrides the automatic preference once."""
+        channel = self.gui.channels.get_selection()
+        if channel is not None:
+            self._manual_channel_id = channel.id
+            self.change_state(State.CHANNEL_SWITCH)
+
+    def _pick_channel(self, selected: Channel | None = None) -> Channel | None:
+        if selected is not None and self.can_watch(selected):
+            return selected
+        return next(
+            (channel for channel in sorted(self.channels.values(), key=self._channel_priority_key)
+             if self.should_switch(channel)),
+            None,
+        )
+
+    def _channel_priority_key(self, channel: Channel) -> tuple[bool, int]:
+        return (not self.is_preferred_streamer(channel), self.get_priority(channel))
+
+    async def _resolve_preferred_streamer(
+        self, login: str, candidates: set[Channel]
+    ) -> Channel | None:
+        response = await self.gql_request(
+            GQL_QUERIES["GetStreamInfo"].with_variables({"channel": login})
+        )
+        data = response["data"]["user"]
+        if data is None:
+            return None
+        returned_login = data.get("login")
+        if returned_login is not None and normalize_preferred_streamer(returned_login) != login:
+            return None
+        channel_id = int(data["id"])
+        if channel_id <= 0:
+            return None
+        favorite = next((c for c in candidates if c.id == channel_id), None)
+        if favorite is None:
+            favorite = Channel(
+                self, id=channel_id, login=login, display_name=data.get("displayName"),
+            )
+        await favorite.load_preferred_stream(data)
+        return favorite
+
+    async def _include_preferred_streamer(self, candidates: set[Channel]) -> bool:
+        """Track one favorite even when it is outside the normal directory results."""
+        login = self._preferred_login()
+        if not login or not self.wanted_games:
+            return False
+        try:
+            favorite = await asyncio.wait_for(
+                self._resolve_preferred_streamer(login, candidates), timeout=5
+            )
+        except (RequestException, asyncio.TimeoutError, KeyError, TypeError, ValueError):
+            logger.log(CALL, "Preferred streamer lookup unavailable; using the normal channels")
+            favorite = None
+        if self._preferred_login() != login:
+            return True
+        if favorite is not None:
+            candidates.add(favorite)
+        else:
+            # Existing candidates may have been retained from a previous fetch.
+            # Don't trust stale data for the optional preference if Twitch failed.
+            for channel in candidates:
+                if self.is_preferred_streamer(channel):
+                    channel.invalidate_drops_verification()
+        return False
 
     def get_priority(self, channel: Channel) -> int:
         """
@@ -780,6 +861,7 @@ class Twitch:
                         for channel in channels.values()
                         if (
                             not channel.acl_based  # aren't ACL-based
+                            and not self.is_preferred_streamer(channel)
                             and (
                                 channel.offline  # and are offline
                                 # or online but aren't streaming the game we want anymore
@@ -839,6 +921,7 @@ class Twitch:
                     # for every campaign without an ACL, for it's game,
                     # add a list of live channels with drops enabled
                     new_channels.update(await self.get_live_streams(game, drops_enabled=True))
+                preference_changed = await self._include_preferred_streamer(new_channels)
                 # sort them descending by viewers, by priority and by game priority
                 # NOTE: Viewers sort also ensures ONLINE channels are sorted to the top
                 # NOTE: We can drop using the set now, because there's no more channels being added
@@ -846,7 +929,8 @@ class Twitch:
                     new_channels, key=self._viewers_key, reverse=True
                 )
                 ordered_channels.sort(key=lambda ch: ch.acl_based, reverse=True)
-                ordered_channels.sort(key=self.get_priority)
+                # Keep an offline favorite subscribed so it can rejoin automatically.
+                ordered_channels.sort(key=self._channel_priority_key)
                 # ensure that we won't end up with more channels than we can handle
                 # NOTE: we trim from the end because that's where the non-priority,
                 # offline (or online but low viewers) channels end up
@@ -905,7 +989,9 @@ class Twitch:
                         ):
                             active_drop.display(countdown=False, subone=True)
                         break
-                self.change_state(State.CHANNEL_SWITCH)
+                self.change_state(
+                    State.CHANNELS_FETCH if preference_changed else State.CHANNEL_SWITCH
+                )
                 del (
                     no_acl,
                     acl_channels,
@@ -921,20 +1007,12 @@ class Twitch:
                 self.gui.status.update(_("gui", "status", "switching"))
                 # Change into the selected channel, stay in the watching channel,
                 # or select a new channel that meets the required conditions
-                new_watching = None
-                selected_channel = self.gui.channels.get_selection()
-                if selected_channel is not None and self.can_watch(selected_channel):
-                    # selected channel is checked first, and set as long as we can watch it
-                    new_watching = selected_channel
-                else:
-                    # other channels additionally need to have a good reason
-                    # for a switch (including the watching one)
-                    # NOTE: we need to sort the channels every time because one channel
-                    # can end up streaming any game - channels aren't game-tied
-                    for channel in sorted(channels.values(), key=self.get_priority):
-                        if self.should_switch(channel):
-                            new_watching = channel
-                            break
+                selected_channel = (
+                    channels.get(self._manual_channel_id)
+                    if self._manual_channel_id is not None else None
+                )
+                self._manual_channel_id = None
+                new_watching = self._pick_channel(selected_channel)
                 watching_channel = self.watching_channel.get_with_default(None)
                 if new_watching is not None:
                     # if we have a better switch target - do so
@@ -1073,9 +1151,16 @@ class Twitch:
         # exit early if stream is offline
         if not channel.online:
             return False
+        favorite = self.is_preferred_streamer(channel)
+        confirmed = channel.confirmed_campaigns if favorite else frozenset()
+        if favorite and (
+            not confirmed or not channel.drops_enabled or channel.game not in self.wanted_games
+        ):
+            return False
         for campaign in self.inventory:
             if (
-                campaign.can_earn(channel)  # let the campaign do the "special games" check
+                (not favorite or campaign.id in confirmed)
+                and campaign.can_earn(channel)  # let the campaign do the "special games" check
                 and (
                     # limit watching to the games the user wants
                     channel.game is not None
@@ -1097,6 +1182,10 @@ class Twitch:
         watching_channel = self.watching_channel.get_with_default(None)
         if watching_channel is None or not self.can_watch(watching_channel):
             return True
+        favorite = self.is_preferred_streamer(channel)
+        watching_favorite = self.is_preferred_streamer(watching_channel)
+        if favorite != watching_favorite:
+            return favorite
         channel_order = self.get_priority(channel)
         watching_order = self.get_priority(watching_channel)
         return (
@@ -1620,8 +1709,12 @@ class Twitch:
             # if we aren't watching anything, we can't earn any drops
             return None
         campaigns: list[DropsCampaign] = []
+        favorite = self.is_preferred_streamer(watching_channel)
         for campaign in self.inventory:
-            if campaign.can_earn(watching_channel):
+            if (
+                (not favorite or campaign.id in watching_channel.confirmed_campaigns)
+                and campaign.can_earn(watching_channel)
+            ):
                 campaigns.append(campaign)
         if campaigns:
             campaigns.sort(key=lambda c: c.remaining_minutes)

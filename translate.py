@@ -820,6 +820,17 @@ default_translation: Translation = {
             "cancel": "Cancel",
         },
         "settings": {
+            "preferred_streamer": {
+                "label": "Preferred streamer",
+                "use_selected": "Set as preferred",
+                "selected": "Preferred: @{login}",
+                "hint": "Enter a Twitch username or channel link. If they have no eligible Drops, another channel is chosen.",
+                "save": "Save",
+                "clear": "Clear",
+                "cleared": "Automatic channel selection is active.",
+                "invalid": "Enter a valid Twitch username or channel link.",
+                "not_saved": "The preferred streamer could not be saved.",
+            },
             "updates": {
                 "title": "Updates",
                 "current": "Installed version: {version}",

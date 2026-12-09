@@ -39,6 +39,7 @@ class Stream:
         self.broadcast_id = int(id)
         self.viewers: int = viewers
         self.drops_enabled: bool = not channel._twitch.settings.available_drops_check
+        self.confirmed_campaigns: frozenset[str] = frozenset()
         self.game: Game | None = Game(game) if game else None
         self.title: str = title
         self._stream_url: URLType | None = None
@@ -228,6 +229,10 @@ class Channel:
         return GQL_QUERIES["GetStreamInfo"].with_variables({"channel": self._login})
 
     @property
+    def login(self) -> str:
+        return self._login
+
+    @property
     def name(self) -> str:
         if self._display_name is not None:
             return self._display_name
@@ -290,6 +295,10 @@ class Channel:
             return self._stream.drops_enabled
         return False
 
+    @property
+    def confirmed_campaigns(self) -> frozenset[str]:
+        return self._stream.confirmed_campaigns if self._stream else frozenset()
+
     def display(self, *, add: bool = False):
         self._gui_channels.display(self, add=add)
 
@@ -346,32 +355,80 @@ class Channel:
             stream.drops_enabled = self._check_drops_enabled(available_drops)
         self._stream = stream
 
-    async def get_stream(self) -> Stream | None:
-        try:
-            response: JsonType = await self._twitch.gql_request(self.stream_gql)
-        except MinerException as exc:
-            raise MinerException(f"Channel: {self._login}") from exc
-        channel_data: JsonType | None = response["data"]["user"]
-        if not channel_data:
-            return None
-        # fill in display name
+    def _confirm_stream_campaigns(
+        self, available: list[JsonType], game: Game | None
+    ) -> frozenset[str]:
+        if game is None:
+            return frozenset()
+        return frozenset(
+            campaign_data["id"]
+            for campaign_data in available
+            if (campaign := self._twitch._campaigns.get(campaign_data["id"])) is not None
+            and (campaign.game == game or campaign.game.is_special())
+            and campaign.can_earn(self, ignore_channel_status=True)
+        )
+
+    async def read_stream(
+        self, channel_data: JsonType, *, verify_drops: bool = False
+    ) -> Stream | None:
+        # Unlike campaign allow-lists, a directly resolved account is not known to
+        # have Drops. Confirm its current stream even if the global check is off.
         if self._display_name is None:
-            self._display_name = channel_data["displayName"]
+            self._display_name = channel_data.get("displayName")
         if not channel_data["stream"]:
             return None
         stream = Stream.from_get_stream(self, channel_data)
-        if not stream.drops_enabled:
+        if verify_drops or not stream.drops_enabled:
+            stream.drops_enabled = False
             try:
                 available_drops_campaigns: JsonType = await self._twitch.gql_request(
                     GQL_QUERIES["AvailableDrops"].with_variables({"channelID": str(self.id)})
                 )
-            except MinerException:
+                campaigns = available_drops_campaigns["data"]["channel"]["viewerDropCampaigns"]
+                if verify_drops:
+                    stream.confirmed_campaigns = self._confirm_stream_campaigns(
+                        campaigns or [], stream.game
+                    )
+                    stream.drops_enabled = bool(stream.confirmed_campaigns)
+                else:
+                    stream.drops_enabled = self._check_drops_enabled(campaigns or [])
+            except (RequestException, KeyError, TypeError):
                 logger.log(CALL, f"AvailableDrops GQL call failed for channel: {self._login}")
-            else:
-                stream.drops_enabled = self._check_drops_enabled(
-                    available_drops_campaigns["data"]["channel"]["viewerDropCampaigns"] or []
-                )
         return stream
+
+    def invalidate_drops_verification(self) -> None:
+        if self._stream is not None:
+            self._stream.confirmed_campaigns = frozenset()
+
+    async def load_preferred_stream(self, channel_data: JsonType) -> None:
+        self._stream = await self.read_stream(channel_data, verify_drops=True)
+
+    async def get_stream(self) -> Stream | None:
+        preferred = self._twitch.is_preferred_streamer(self)
+        try:
+            if preferred:
+                # A flaky optional preference must not block the ordinary switch.
+                response = await asyncio.wait_for(
+                    self._twitch.gql_request(self.stream_gql), timeout=5
+                )
+            else:
+                response = await self._twitch.gql_request(self.stream_gql)
+        except (RequestException, asyncio.TimeoutError) as exc:
+            if preferred:
+                return None
+            raise MinerException(f"Channel: {self._login}") from exc
+        try:
+            channel_data = response["data"]["user"]
+            if not channel_data:
+                return None
+            return (
+                await asyncio.wait_for(self.read_stream(channel_data, verify_drops=True), timeout=5)
+                if preferred else await self.read_stream(channel_data)
+            )
+        except (asyncio.TimeoutError, KeyError, TypeError, ValueError):
+            if preferred:
+                return None
+            raise
 
     async def update_stream(self) -> bool:
         """

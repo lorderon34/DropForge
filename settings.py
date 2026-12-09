@@ -23,6 +23,7 @@ class SettingsFile(TypedDict):
     priority: list[str]
     autostart_tray: bool
     close_behavior: CloseBehavior
+    preferred_streamer: str
     connection_quality: int
     tray_notifications: bool
     enable_badges_emotes: bool
@@ -38,6 +39,7 @@ default_settings: SettingsFile = {
     "dark_mode": True,
     "autostart_tray": False,
     "close_behavior": "ask",
+    "preferred_streamer": "",
     "connection_quality": 1,
     "language": DEFAULT_LANG,
     "tray_notifications": True,
@@ -65,6 +67,7 @@ class Settings:
     priority: list[str]
     autostart_tray: bool
     close_behavior: CloseBehavior
+    preferred_streamer: str
     connection_quality: int
     tray_notifications: bool
     enable_badges_emotes: bool

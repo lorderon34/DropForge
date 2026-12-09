@@ -81,6 +81,8 @@ Open **Settings → Preferences → Updates → Check for updates** in the porta
 
 The X button asks whether to quit or minimize to the tray by default. To skip the prompt, remember your choice in the dialog or change **Settings → Preferences → When closing the window**. On Windows, reopen DropForge from its notification-area icon (check the **^** menu for hidden icons). If the tray cannot show the icon, DropForge minimizes to the taskbar instead. The tray's **Exit** command still quits directly.
 
+Choose a **Preferred streamer** under **Settings → Games**, or select a channel on the main tab and click **Set as preferred**. If the selected streamer is not live with eligible Drops for a selected game, DropForge automatically uses another eligible channel. Clear the field to restore standard ordering.
+
 ### Notes about the Windows build:
 
 - DropForge is packaged as a portable Windows executable with PyInstaller. The release includes a SHA-256 checksum for the Windows ZIP.

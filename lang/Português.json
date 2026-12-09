@@ -285,6 +285,17 @@
             "cancel": "Cancelar"
         },
         "settings": {
+            "preferred_streamer": {
+                "label": "Streamer preferido",
+                "use_selected": "Tornar preferido",
+                "selected": "Preferido: @{login}",
+                "hint": "Informe o usuário ou link da Twitch. Se o streamer não tiver Drops elegíveis, o app escolhe outro canal.",
+                "save": "Salvar",
+                "clear": "Limpar",
+                "cleared": "Seleção automática de canais ativa.",
+                "invalid": "Informe um usuário ou link de canal válido da Twitch.",
+                "not_saved": "Não foi possível salvar o streamer preferido."
+            },
             "updates": {
                 "title": "Atualizações",
                 "current": "Versão instalada: {version}",
