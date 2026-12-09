@@ -4,6 +4,9 @@ import re
 from urllib.parse import urlsplit
 
 
+MAX_PREFERRED_STREAMERS = 10
+
+_MISSING = object()
 _LOGIN = re.compile(r"[a-z0-9_]{1,25}", re.ASCII)
 _HOSTS = {"twitch.tv", "www.twitch.tv", "m.twitch.tv"}
 
@@ -33,3 +36,26 @@ def normalize_preferred_streamer(value: object) -> str | None:
         return None
     login = url.path.removeprefix("/").removesuffix("/")
     return login if _LOGIN.fullmatch(login) else None
+
+
+def normalize_preferred_streamers(value: object) -> tuple[str, ...]:
+    """Keep up to ten unique Twitch logins in the user's chosen order."""
+    if isinstance(value, str):
+        value = (value,)
+    if not isinstance(value, (list, tuple)):
+        return ()
+    entries: dict[str, None] = {}
+    for item in value:
+        if login := normalize_preferred_streamer(item):
+            entries[login] = None
+            if len(entries) == MAX_PREFERRED_STREAMERS:
+                break
+    return tuple(entries)
+
+
+def get_preferred_streamers(settings: object) -> tuple[str, ...]:
+    """The old setting is only a fallback when the new setting is absent."""
+    value = getattr(settings, "preferred_streamers", _MISSING)
+    if value is _MISSING:
+        value = getattr(settings, "preferred_streamer", "")
+    return normalize_preferred_streamers(value)

@@ -13,6 +13,7 @@ if __name__ == "__main__":
     import asyncio
     import logging
     import argparse
+    import atexit
     import warnings
     import traceback
     import tkinter as tk
@@ -27,6 +28,31 @@ if __name__ == "__main__":
         from dropforge_update import cleanup_finished_update
         cleanup_finished_update()
 
+    from account_profiles import (
+        AccountProfilesError, acquire_install_lock, initialize_account_profiles,
+        restart_for_profile,
+    )
+    from constants import (
+        LOGGING_LEVELS, SELF_PATH, FILE_FORMATTER, LOCK_PATH, WORKING_DIR, IS_PACKAGED,
+        configure_account_data_dir,
+    )
+
+    # Take the shared installation lock before any account-specific paths are bound.
+    try:
+        install_lock = acquire_install_lock(LOCK_PATH)
+        if install_lock is None:
+            sys.exit(3)
+        atexit.register(install_lock.close)
+        account_profiles = initialize_account_profiles(WORKING_DIR)
+        configure_account_data_dir(account_profiles.active_data_directory())
+    except (OSError, AccountProfilesError):
+        messagebox.showerror(
+            "DropForge",
+            "Could not open the Twitch account profiles. Check that the installation "
+            "folder and its profile files are accessible.",
+        )
+        sys.exit(4)
+
     import truststore
     truststore.inject_into_ssl()
 
@@ -35,8 +61,8 @@ if __name__ == "__main__":
     from settings import Settings
     from version import __version__
     from exceptions import CaptchaRequired
-    from utils import lock_file, resource_path, set_root_icon
-    from constants import LOGGING_LEVELS, SELF_PATH, FILE_FORMATTER, LOG_PATH, LOCK_PATH
+    from utils import resource_path, set_root_icon
+    from constants import LOG_PATH  # Resolve after configuring the selected account.
 
     if TYPE_CHECKING:
         from _typeshed import SupportsWrite
@@ -202,15 +228,27 @@ if __name__ == "__main__":
         client.save(force=True)
         client.gui.stop()
         client.gui.close_window()
-        sys.exit(exit_status)
+        return exit_status
 
+    switched = False
     try:
-        # use lock_file to check if we're not already running
-        success, file = lock_file(LOCK_PATH)
-        if not success:
-            # already running - exit
-            sys.exit(3)
-
-        asyncio.run(main())
+        status = asyncio.run(main())
+        # The old session and history must be saved before another account can
+        # become active. Persist under the lock, then release it before relaunch.
+        switched = account_profiles.commit_switch()
+    except AccountProfilesError:
+        messagebox.showerror("DropForge", "Could not save the selected Twitch account.")
+        status = 4
     finally:
-        file.close()
+        install_lock.close()
+
+    if switched:
+        try:
+            restart_for_profile(SELF_PATH, sys.argv[1:], packaged=IS_PACKAGED)
+        except AccountProfilesError:
+            messagebox.showerror(
+                "DropForge",
+                "The Twitch account was selected. Reopen DropForge to use it.",
+            )
+            status = 4
+    sys.exit(status)

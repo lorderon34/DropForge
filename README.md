@@ -81,7 +81,9 @@ Open **Settings → Preferences → Updates → Check for updates** in the porta
 
 The X button asks whether to quit or minimize to the tray by default. To skip the prompt, remember your choice in the dialog or change **Settings → Preferences → When closing the window**. On Windows, reopen DropForge from its notification-area icon (check the **^** menu for hidden icons). If the tray cannot show the icon, DropForge minimizes to the taskbar instead. The tray's **Exit** command still quits directly.
 
-Choose a **Preferred streamer** under **Settings → Games**, or select a channel on the main tab and click **Set as preferred**. If the selected streamer is not live with eligible Drops for a selected game, DropForge automatically uses another eligible channel. Clear the field to restore standard ordering.
+Choose up to ten **Preferred streamers** under **Settings → Games**, or select a channel on the main tab and click **Add to favorites**. Use **Manage favorites** to change the order or remove a streamer. DropForge uses the first live favorite with eligible Drops or automatically chooses another eligible channel.
+
+Open **Settings → Accounts → Twitch profiles** to add and activate a profile. Switching restarts DropForge and keeps one account active at a time. Sign in to the intended Twitch account in the browser the first time you activate a new profile. Each profile keeps its local Twitch session, preferences and Drop history separate; the original account stays in place.
 
 ### Notes about the Windows build:
 

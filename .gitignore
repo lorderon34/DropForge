@@ -16,6 +16,7 @@ __pycache__
 log.txt
 /dump.dat
 /lock.file
+/.dropforge-accounts/
 settings.json
 drop-history.json
 drop-history.json.new

@@ -21,7 +21,11 @@ from gui import GUIManager
 from channel import Channel
 from websocket import WebsocketPool
 from inventory import DropsCampaign
-from preferred_streamer import normalize_preferred_streamer
+from preferred_streamer import (
+    MAX_PREFERRED_STREAMERS,
+    get_preferred_streamers,
+    normalize_preferred_streamer,
+)
 from exceptions import (
     ExitRequest,
     GQLException,
@@ -509,6 +513,10 @@ class _AuthState:
 
 
 class Twitch:
+    PREFERRED_LOOKUP_CONCURRENCY = 3
+    PREFERRED_LOOKUP_TIMEOUT = 4
+    PREFERRED_BATCH_TIMEOUT = 8
+
     def __init__(self, settings: Settings):
         self.settings: Settings = settings
         # State management
@@ -647,12 +655,16 @@ class Twitch:
         self.gui.save(force=force)
         self.settings.save(force=force)
 
-    def _preferred_login(self) -> str:
-        return normalize_preferred_streamer(getattr(self.settings, "preferred_streamer", "")) or ""
+    def _preferred_rank(self, channel: Channel, favorites: tuple[str, ...] | None = None) -> int:
+        if favorites is None:
+            favorites = get_preferred_streamers(self.settings)
+        try:
+            return favorites.index(getattr(channel, "login", "").lower())
+        except ValueError:
+            return MAX_PREFERRED_STREAMERS
 
     def is_preferred_streamer(self, channel: Channel) -> bool:
-        login = self._preferred_login()
-        return bool(login and getattr(channel, "login", "").lower() == login)
+        return self._preferred_rank(channel) < MAX_PREFERRED_STREAMERS
 
     def refresh_preferred_streamer(self) -> None:
         # A fetch already in flight uses the new setting when it resolves the
@@ -670,23 +682,35 @@ class Twitch:
     def _pick_channel(self, selected: Channel | None = None) -> Channel | None:
         if selected is not None and self.can_watch(selected):
             return selected
+        priority_key = partial(
+            self._channel_priority_key, favorites=get_preferred_streamers(self.settings)
+        )
         return next(
-            (channel for channel in sorted(self.channels.values(), key=self._channel_priority_key)
+            (channel for channel in sorted(self.channels.values(), key=priority_key)
              if self.should_switch(channel)),
             None,
         )
 
-    def _channel_priority_key(self, channel: Channel) -> tuple[bool, int]:
-        return (not self.is_preferred_streamer(channel), self.get_priority(channel))
+    def _channel_priority_key(
+        self, channel: Channel, *, favorites: tuple[str, ...] | None = None
+    ) -> tuple[int, int]:
+        return self._preferred_rank(channel, favorites), self.get_priority(channel)
+
+    def _removed_preferred_channels(self, candidates: set[Channel]) -> set[Channel]:
+        favorites = get_preferred_streamers(self.settings)
+        return {
+            channel for channel in candidates
+            if channel.preferred_only and self._preferred_rank(channel, favorites) == MAX_PREFERRED_STREAMERS
+        }
 
     async def _resolve_preferred_streamer(
-        self, login: str, candidates: set[Channel]
-    ) -> Channel | None:
+        self, login: str, candidates: dict[int, Channel]
+    ) -> tuple[Channel, Stream | None] | None:
         response = await self.gql_request(
             GQL_QUERIES["GetStreamInfo"].with_variables({"channel": login})
         )
         data = response["data"]["user"]
-        if data is None:
+        if not isinstance(data, dict):
             return None
         returned_login = data.get("login")
         if returned_login is not None and normalize_preferred_streamer(returned_login) != login:
@@ -694,36 +718,69 @@ class Twitch:
         channel_id = int(data["id"])
         if channel_id <= 0:
             return None
-        favorite = next((c for c in candidates if c.id == channel_id), None)
-        if favorite is None:
+        known = candidates.get(channel_id)
+        favorite = known
+        if favorite is None or favorite.login.lower() != login:
             favorite = Channel(
                 self, id=channel_id, login=login, display_name=data.get("displayName"),
+                acl_based=known.acl_based if known is not None else False,
+                preferred_only=known.preferred_only if known is not None else True,
             )
-        await favorite.load_preferred_stream(data)
-        return favorite
+        return favorite, await favorite.read_stream(data, verify_drops=True)
 
-    async def _include_preferred_streamer(self, candidates: set[Channel]) -> bool:
-        """Track one favorite even when it is outside the normal directory results."""
-        login = self._preferred_login()
-        if not login or not self.wanted_games:
+    async def _include_preferred_streamers(self, candidates: set[Channel]) -> bool:
+        """Resolve at most ten logins, without unbounded work for optional preferences."""
+        favorites = get_preferred_streamers(self.settings)
+        if not favorites or not self.wanted_games:
             return False
+        known = {channel.id: channel for channel in candidates}
+        concurrency = asyncio.Semaphore(self.PREFERRED_LOOKUP_CONCURRENCY)
+
+        async def resolve(login: str) -> tuple[Channel, Stream | None] | None:
+            async with concurrency:
+                try:
+                    return await asyncio.wait_for(
+                        self._resolve_preferred_streamer(login, known),
+                        timeout=self.PREFERRED_LOOKUP_TIMEOUT,
+                    )
+                except (RequestException, asyncio.TimeoutError, KeyError, TypeError, ValueError):
+                    logger.log(CALL, "Preferred streamer lookup unavailable: %s", login)
+                    return None
+
+        tasks = [asyncio.create_task(resolve(login)) for login in favorites]
         try:
-            favorite = await asyncio.wait_for(
-                self._resolve_preferred_streamer(login, candidates), timeout=5
+            done, _ = await asyncio.wait(
+                tasks, timeout=self.PREFERRED_BATCH_TIMEOUT, return_when=asyncio.FIRST_EXCEPTION
             )
-        except (RequestException, asyncio.TimeoutError, KeyError, TypeError, ValueError):
-            logger.log(CALL, "Preferred streamer lookup unavailable; using the normal channels")
-            favorite = None
-        if self._preferred_login() != login:
+        finally:
+            for task in tasks:
+                if not task.done():
+                    task.cancel()
+            # Drain cancellations and never leave outstanding requests on exit.
+            await asyncio.gather(*tasks, return_exceptions=True)
+        results = [
+            task.result() for task in tasks if task in done and not task.cancelled()
+        ]
+        if get_preferred_streamers(self.settings) != favorites:
             return True
-        if favorite is not None:
+        # Do not trust stale campaign evidence on failed or timed-out lookups.
+        for channel in candidates:
+            if self._preferred_rank(channel, favorites) < MAX_PREFERRED_STREAMERS:
+                channel.invalidate_drops_verification()
+        resolved_ids: set[int] = set()
+        for result in results:
+            if result is None:
+                continue
+            favorite, stream = result
+            if favorite.id in resolved_ids:
+                continue
+            resolved_ids.add(favorite.id)
+            previous = known.get(favorite.id)
+            if previous is not None and previous is not favorite:
+                previous.cancel_stream_check()
+                candidates.discard(previous)
+            favorite.apply_preferred_observation(stream)
             candidates.add(favorite)
-        else:
-            # Existing candidates may have been retained from a previous fetch.
-            # Don't trust stale data for the optional preference if Twitch failed.
-            for channel in candidates:
-                if self.is_preferred_streamer(channel):
-                    channel.invalidate_drops_verification()
         return False
 
     def get_priority(self, channel: Channel) -> int:
@@ -911,6 +968,9 @@ class Twitch:
                             acl_channels.update(campaign.allowed_channels)
                         else:
                             no_acl.add(campaign.game)
+                # A channel in the ordinary directory or an ACL no longer depends on
+                # being a favorite to remain tracked.
+                ordinary_ids = {channel.id for channel in acl_channels}
                 # remove all ACL channels that already exist from the other set
                 acl_channels.difference_update(new_channels)
                 # use the other set to set them online if possible
@@ -920,8 +980,15 @@ class Twitch:
                 for game in no_acl:
                     # for every campaign without an ACL, for it's game,
                     # add a list of live channels with drops enabled
-                    new_channels.update(await self.get_live_streams(game, drops_enabled=True))
-                preference_changed = await self._include_preferred_streamer(new_channels)
+                    discovered = await self.get_live_streams(game, drops_enabled=True)
+                    ordinary_ids.update(channel.id for channel in discovered)
+                    new_channels.update(discovered)
+                for channel in new_channels:
+                    if channel.id in ordinary_ids:
+                        channel.preferred_only = False
+                preference_changed = await self._include_preferred_streamers(new_channels)
+                removed_preferences = self._removed_preferred_channels(new_channels)
+                new_channels.difference_update(removed_preferences)
                 # sort them descending by viewers, by priority and by game priority
                 # NOTE: Viewers sort also ensures ONLINE channels are sorted to the top
                 # NOTE: We can drop using the set now, because there's no more channels being added
@@ -929,18 +996,20 @@ class Twitch:
                     new_channels, key=self._viewers_key, reverse=True
                 )
                 ordered_channels.sort(key=lambda ch: ch.acl_based, reverse=True)
-                # Keep an offline favorite subscribed so it can rejoin automatically.
-                ordered_channels.sort(key=self._channel_priority_key)
+                # Keep offline favorites subscribed so they can rejoin in priority order.
+                ordered_channels.sort(key=partial(
+                    self._channel_priority_key, favorites=get_preferred_streamers(self.settings)
+                ))
                 # ensure that we won't end up with more channels than we can handle
                 # NOTE: we trim from the end because that's where the non-priority,
                 # offline (or online but low viewers) channels end up
-                to_remove_channels = ordered_channels[MAX_CHANNELS:]
+                to_remove_channels = [*removed_preferences, *ordered_channels[MAX_CHANNELS:]]
                 ordered_channels = ordered_channels[:MAX_CHANNELS]
                 if to_remove_channels:
-                    # tracked channels and gui were cleared earlier, so no need to do it here
-                    # just make sure to unsubscribe from their topics
+                    # The GUI was already cleared; stop pending checks and subscriptions.
                     to_remove_topics = []
                     for channel in to_remove_channels:
+                        channel.cancel_stream_check()
                         to_remove_topics.append(
                             WebsocketTopic.as_str("Channel", "StreamState", channel.id)
                         )
@@ -1182,10 +1251,11 @@ class Twitch:
         watching_channel = self.watching_channel.get_with_default(None)
         if watching_channel is None or not self.can_watch(watching_channel):
             return True
-        favorite = self.is_preferred_streamer(channel)
-        watching_favorite = self.is_preferred_streamer(watching_channel)
-        if favorite != watching_favorite:
-            return favorite
+        favorites = get_preferred_streamers(self.settings)
+        preferred_rank = self._preferred_rank(channel, favorites)
+        watching_rank = self._preferred_rank(watching_channel, favorites)
+        if preferred_rank != watching_rank:
+            return preferred_rank < watching_rank
         channel_order = self.get_priority(channel)
         watching_order = self.get_priority(watching_channel)
         return (
@@ -1276,6 +1346,10 @@ class Twitch:
 
         NOTE: 'stream_before' gets dealocated once this function finishes.
         """
+        if channel.preferred_only and self.channels.get(channel.id) is not channel:
+            # An in-flight check may complete after removing this favorite or
+            # while rebuilding the channel list. Never watch an untracked object.
+            return
         if stream_before is None:
             if stream_after is not None:
                 # Channel going ONLINE

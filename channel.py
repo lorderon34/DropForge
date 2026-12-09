@@ -162,7 +162,7 @@ class Stream:
 class Channel:
     __slots__ = (
         "_twitch", "_gui_channels", "id", "_login", "_display_name", "_spade_url",
-        "_stream", "_pending_stream_up", "acl_based"
+        "_stream", "_pending_stream_up", "acl_based", "preferred_only"
     )
 
     def __init__(
@@ -173,6 +173,7 @@ class Channel:
         login: str,
         display_name: str | None = None,
         acl_based: bool = False,
+        preferred_only: bool = False,
     ):
         self._twitch: Twitch = twitch
         self._gui_channels: ChannelList = twitch.gui.channels
@@ -187,6 +188,7 @@ class Channel:
         # • if we're watching a non-based channel, a based channel going up triggers a switch
         # • not cleaned up unless they're streaming a game we haven't selected
         self.acl_based: bool = acl_based
+        self.preferred_only = preferred_only
 
     @classmethod
     def from_acl(cls, twitch: Twitch, data: JsonType) -> Channel:
@@ -302,10 +304,13 @@ class Channel:
     def display(self, *, add: bool = False):
         self._gui_channels.display(self, add=add)
 
-    def remove(self):
+    def cancel_stream_check(self) -> None:
         if self._pending_stream_up is not None:
             self._pending_stream_up.cancel()
             self._pending_stream_up = None
+
+    def remove(self):
+        self.cancel_stream_check()
         self._gui_channels.remove(self)
 
     async def get_spade_url(self) -> URLType:
@@ -400,8 +405,8 @@ class Channel:
         if self._stream is not None:
             self._stream.confirmed_campaigns = frozenset()
 
-    async def load_preferred_stream(self, channel_data: JsonType) -> None:
-        self._stream = await self.read_stream(channel_data, verify_drops=True)
+    def apply_preferred_observation(self, stream: Stream | None) -> None:
+        self._stream = stream
 
     async def get_stream(self) -> Stream | None:
         preferred = self._twitch.is_preferred_streamer(self)

@@ -20,7 +20,7 @@ from functools import partial, cached_property
 from time import monotonic
 from datetime import datetime, timedelta, timezone
 from unicodedata import combining, normalize
-from tkinter import Tk, ttk, StringVar, DoubleVar, IntVar, filedialog
+from tkinter import Tk, ttk, StringVar, DoubleVar, IntVar, filedialog, messagebox, simpledialog
 from typing import Any, Union, Tuple, TypedDict, NoReturn, Generic, TYPE_CHECKING
 
 import pystray
@@ -38,6 +38,7 @@ if sys.platform == "darwin":
     import AppKit
 
 import dropforge_update
+from account_profiles import AccountProfilesError, get_account_profiles
 import youtube_account
 from version import __version__
 from translate import _
@@ -58,7 +59,9 @@ from deadline_radar import (
 )
 from diagnostics import diagnose_campaigns
 from priority_actions import add_game_to_priority, remove_game_from_priority
-from preferred_streamer import normalize_preferred_streamer
+from preferred_streamer import (
+    MAX_PREFERRED_STREAMERS, get_preferred_streamers, normalize_preferred_streamer,
+)
 from exceptions import MinerException, ExitRequest
 from utils import resource_path, set_root_icon, webopen, task_wrapper, Game, _T
 from window_state import WindowGeometry, parse_window_geometry, window_geometry_is_visible
@@ -1446,9 +1449,7 @@ class ChannelList:
         self._favorite_button.grid(column=1, row=0, sticky="w", padx=(6, 0))
         self._favorite_label = ttk.Label(buttons_frame, style="Muted.TLabel")
         self._favorite_label.grid(column=0, row=1, columnspan=2, sticky="w", pady=(5, 0))
-        self.display_preferred_streamer(
-            normalize_preferred_streamer(getattr(manager._twitch.settings, "preferred_streamer", "")) or ""
-        )
+        self.display_preferred_streamers(get_preferred_streamers(manager._twitch.settings))
         scroll = ttk.Scrollbar(frame, orient="vertical")
         self._table = table = ttk.Treeview(
             frame,
@@ -1548,13 +1549,16 @@ class ChannelList:
 
     def _use_selected_as_preferred(self) -> None:
         channel = self.get_selection()
-        if channel is not None and not self._manager.settings.set_preferred_streamer(channel.login):
-            self._manager.print(_("gui", "settings", "preferred_streamer", "not_saved"))
+        if channel is not None and not self._manager.settings.add_preferred_streamer(channel.login):
+            self._manager.print(self._manager.settings._preferred_status.get())
 
-    def display_preferred_streamer(self, login: str) -> None:
-        if login:
+    def display_preferred_streamers(self, logins: tuple[str, ...]) -> None:
+        if logins:
+            key = "selected" if len(logins) == 1 else "selected_many"
             self._favorite_label.config(
-                text=_("gui", "settings", "preferred_streamer", "selected").format(login=login)
+                text=_("gui", "settings", "preferred_streamer", key).format(
+                    login=logins[0], remaining=len(logins) - 1
+                )
             )
             self._favorite_label.grid()
         else:
@@ -3056,9 +3060,10 @@ class SettingsPanel:
         }
         self._close_choice = StringVar(master)
         self.refresh_close_behavior()
-        login = normalize_preferred_streamer(getattr(self._settings, "preferred_streamer", ""))
-        self._preferred_input = StringVar(master, login or "")
+        self._preferred_input = StringVar(master)
         self._preferred_status = StringVar(master, self._preferred_message("hint"))
+        self._preferred_dialog: tk.Toplevel | None = None
+        self._preferred_list: tk.Listbox | None = None
         self._game_names: set[str] = set()
         self._game_art: dict[str, URLType] = {}
         self._game_icons: dict[str, PhotoImage] = {}
@@ -3127,6 +3132,9 @@ class SettingsPanel:
         page.columnconfigure(0, weight=1)
         card = self._card(page, _("gui", "settings", "sections", "twitch"))
         card.grid(column=0, row=0, sticky="ew")
+        self._account_profiles = get_account_profiles()
+        if self._account_profiles is not None:
+            self._build_twitch_profiles(card)
         content = ttk.Frame(card, style="SettingsBody.TFrame")
         content.grid(column=0, row=2, sticky="ew", pady=(8, 0))
         login = getattr(self._manager, "login", None)
@@ -3200,6 +3208,134 @@ class SettingsPanel:
         if self._youtube_client_file is not None:
             self._toggle_youtube_advanced()
         youtube.bind("<Destroy>", lambda _event: self._stop_youtube())
+
+    @staticmethod
+    def _account_profile_message(key: str, **fields) -> str:
+        return _("gui", "settings", "account_profiles", key).format(**fields)
+
+    def _account_profile_name(self, profile) -> str:
+        return self._account_profile_message("default") if profile.profile_id == "default" else profile.label
+
+    def _build_twitch_profiles(self, card: ttk.Frame) -> None:
+        area = ttk.Frame(card, style="SettingsBody.TFrame")
+        area.grid(row=1, column=0, sticky="ew", pady=(8, 3))
+        area.columnconfigure(1, weight=1)
+        ttk.Label(
+            area, text=self._account_profile_message("title"), style="SettingsHeading.TLabel",
+        ).grid(row=0, column=0, sticky="w", padx=(0, 8))
+        self._account_profile_combo = ttk.Combobox(area, state="readonly", width=26)
+        self._account_profile_combo.grid(row=0, column=1, sticky="w")
+        self._account_profile_combo.bind(
+            "<<ComboboxSelected>>", lambda _event: self._refresh_account_switch_button(),
+        )
+        actions = ttk.Frame(area, style="SettingsBody.TFrame")
+        actions.grid(row=0, column=2, sticky="e")
+        self._account_profile_add = ttk.Button(
+            actions, text=self._account_profile_message("add"), command=self._add_twitch_profile,
+        )
+        self._account_profile_add.grid(row=0, column=0, padx=(0, 5))
+        self._account_profile_switch = ttk.Button(
+            actions, text=self._account_profile_message("activate"), command=self._activate_twitch_profile,
+        )
+        self._account_profile_switch.grid(row=0, column=1)
+        self._account_profile_status = StringVar(area)
+        ttk.Label(
+            area, textvariable=self._account_profile_status, style="SettingsMuted.TLabel",
+            wraplength=570, justify="left",
+        ).grid(row=1, column=0, columnspan=3, sticky="w", pady=(4, 1))
+        self._reload_twitch_profiles()
+        self._account_profile_status.set(self._account_profile_message(
+            "active", profile=self._account_profile_name(self._account_profiles.active)
+        ))
+
+    def _reload_twitch_profiles(self, profile_id: str | None = None) -> None:
+        self._account_profile_rows = tuple(self._account_profiles.profiles)
+        chosen = profile_id or self._account_profiles.active.profile_id
+        self._account_profile_combo.configure(
+            values=tuple(self._account_profile_name(p) for p in self._account_profile_rows)
+        )
+        for index, profile in enumerate(self._account_profile_rows):
+            if profile.profile_id == chosen:
+                self._account_profile_combo.current(index)
+                break
+        self._refresh_account_switch_button()
+
+    def _refresh_account_switch_button(self) -> None:
+        index = self._account_profile_combo.current()
+        can_switch = (
+            0 <= index < len(self._account_profile_rows)
+            and self._account_profile_rows[index].profile_id != self._account_profiles.active.profile_id
+            and not self._account_profiles.pending
+        )
+        self._account_profile_switch.configure(state="normal" if can_switch else "disabled")
+
+    def _profile_error(self, exc: AccountProfilesError) -> None:
+        key = getattr(exc, "code", exc.args[0] if exc.args else "storage")
+        known = {"invalid_name", "duplicate_name", "limit", "invalid_profile", "storage"}
+        self._account_profile_status.set(self._account_profile_message(
+            key if key in known else "storage"
+        ))
+
+    def _add_twitch_profile(self) -> None:
+        if self._account_profiles.pending:
+            return
+        label = simpledialog.askstring(
+            self._account_profile_message("add"), self._account_profile_message("name"),
+            parent=self._manager._root,
+        )
+        if label is None:
+            return
+        if label.strip().casefold() == self._account_profile_message("default").casefold():
+            self._account_profile_status.set(self._account_profile_message("duplicate_name"))
+            return
+        try:
+            profile = self._account_profiles.add(
+                label,
+                preferences={
+                    key: getattr(self._settings, key, None) for key in (
+                        "language", "dark_mode", "autostart_tray", "tray_notifications", "close_behavior",
+                    )
+                },
+            )
+        except AccountProfilesError as exc:
+            self._profile_error(exc)
+            return
+        self._reload_twitch_profiles(profile.profile_id)
+        self._account_profile_status.set(self._account_profile_message("created"))
+
+    def _activate_twitch_profile(self) -> None:
+        if self._account_profiles.pending:
+            return
+        if getattr(self, "_update_task", None) is not None:
+            self._account_profile_status.set(self._account_profile_message("update_busy"))
+            return
+        index = self._account_profile_combo.current()
+        if not 0 <= index < len(self._account_profile_rows):
+            return
+        profile = self._account_profile_rows[index]
+        if profile.profile_id == self._account_profiles.active.profile_id:
+            return
+        if not messagebox.askyesno(
+            self._account_profile_message("activate"),
+            self._account_profile_message("confirm", profile=self._account_profile_name(profile)),
+            parent=self._manager._root, default=messagebox.NO,
+        ):
+            return
+        # Tk processes events while a confirmation dialog is open.
+        if self._account_profiles.pending or getattr(self, "_update_task", None) is not None:
+            self._account_profile_status.set(self._account_profile_message("update_busy"))
+            return
+        try:
+            if not self._account_profiles.request_switch(profile.profile_id):
+                return
+        except AccountProfilesError as exc:
+            self._profile_error(exc)
+            return
+        self._account_profile_add.configure(state="disabled")
+        self._account_profile_switch.configure(state="disabled")
+        self._account_profile_combo.configure(state="disabled")
+        self._account_profile_status.set(self._account_profile_message("restarting"))
+        self._manager.close()
 
     def _toggle_youtube_advanced(self):
         if self._youtube_advanced.winfo_manager():
@@ -3360,11 +3496,11 @@ class SettingsPanel:
             style="SettingsSmall.TButton", command=self._save_preferred_from_entry,
         )
         self._preferred_save.grid(column=2, row=0, padx=(5, 0))
-        self._preferred_clear = ttk.Button(
-            favor, text=self._preferred_message("clear"), style="SettingsSmall.TButton",
-            command=partial(self.set_preferred_streamer, ""),
+        self._preferred_manage = ttk.Button(
+            favor, text=self._preferred_message("manage"), style="SettingsSmall.TButton",
+            command=self._show_preferred_streamers,
         )
-        self._preferred_clear.grid(column=3, row=0, padx=(5, 0))
+        self._preferred_manage.grid(column=3, row=0, padx=(5, 0))
         ttk.Label(favor, textvariable=self._preferred_status, style="SettingsMuted.TLabel").grid(
             column=0, row=1, columnspan=5, sticky="w", pady=(3, 0),
         )
@@ -3385,29 +3521,135 @@ class SettingsPanel:
         return _("gui", "settings", "preferred_streamer", key).format(**fields)
 
     def _save_preferred_from_entry(self, _event=None) -> None:
-        self.set_preferred_streamer(self._preferred_input.get())
+        if self.add_preferred_streamer(self._preferred_input.get()):
+            self._preferred_input.set("")
 
-    def set_preferred_streamer(self, value: str) -> bool:
+    def _favorite_message(self, key: str, **fields) -> None:
+        self._preferred_status.set(self._preferred_message(key, **fields))
+
+    def add_preferred_streamer(self, value: str) -> bool:
         login = normalize_preferred_streamer(value)
-        if login is None:
-            self._preferred_status.set(self._preferred_message("invalid"))
+        if not login:
+            self._favorite_message("invalid")
             return False
-        previous = getattr(self._settings, "preferred_streamer", "")
-        if login != previous:
-            self._settings.preferred_streamer = login
+        favorites = get_preferred_streamers(self._settings)
+        if login in favorites:
+            self._favorite_message("duplicate", login=login)
+            return False
+        if len(favorites) == MAX_PREFERRED_STREAMERS:
+            self._favorite_message("limit", limit=str(MAX_PREFERRED_STREAMERS))
+            return False
+        return self._save_preferred_streamers((*favorites, login), len(favorites))
+
+    def _save_preferred_streamers(
+        self, logins: tuple[str, ...], selected: int | None = None,
+    ) -> bool:
+        previous = get_preferred_streamers(self._settings)
+        if logins != previous:
+            self._settings.preferred_streamers = list(logins)
+            # Preserve a useful first choice if the user rolls back to 2026.12.09.3.
+            self._settings.preferred_streamer = logins[0] if logins else ""
             try:
                 self._settings.save()
             except OSError:
-                self._settings.preferred_streamer = previous
-                self._preferred_status.set(self._preferred_message("not_saved"))
+                self._settings.preferred_streamers = list(previous)
+                self._settings.preferred_streamer = previous[0] if previous else ""
+                self._favorite_message("not_saved")
                 return False
             self._manager._twitch.refresh_preferred_streamer()
-        self._preferred_input.set(login)
-        self._preferred_status.set(self._preferred_message("hint" if login else "cleared"))
+        self._favorite_message("saved" if logins else "cleared", count=str(len(logins)))
         channels = getattr(self._manager, "channels", None)
         if channels is not None:
-            channels.display_preferred_streamer(login)
+            channels.display_preferred_streamers(logins)
+        self._reload_preferred_manager(selected)
         return True
+
+    def _show_preferred_streamers(self) -> None:
+        if self._preferred_dialog is not None and self._preferred_dialog.winfo_exists():
+            self._preferred_dialog.lift()
+            return
+        root = self._manager._root
+        dialog = self._preferred_dialog = tk.Toplevel(root)
+        dialog.title(self._preferred_message("manage"))
+        dialog.transient(root)
+        dialog.resizable(False, False)
+        inner = ttk.Frame(dialog, padding=14)
+        inner.pack(fill="both", expand=True)
+        ttk.Label(
+            inner, text=self._preferred_message("order_hint"), wraplength=415, justify="left",
+        ).pack(anchor="w", pady=(0, 8))
+        list_panel = ttk.Frame(inner)
+        list_panel.pack(fill="both", expand=True)
+        scroll = ttk.Scrollbar(list_panel, orient="vertical")
+        self._preferred_list = tk.Listbox(
+            list_panel, height=6, exportselection=False, selectmode="browse",
+            yscrollcommand=scroll.set, width=38,
+        )
+        colors = ttk.Style(dialog)
+        self._preferred_list.configure(
+            background=colors.lookup("SettingsGame.Treeview", "fieldbackground") or "#f4f1f7",
+            foreground=colors.lookup("SettingsGame.Treeview", "foreground") or "#201b2b",
+        )
+        self._preferred_list.pack(side="left", fill="both", expand=True)
+        scroll.configure(command=self._preferred_list.yview)
+        scroll.pack(side="right", fill="y")
+        entry_frame = ttk.Frame(inner)
+        entry_frame.pack(fill="x", pady=(8, 0))
+        entry = ttk.Entry(entry_frame, textvariable=self._preferred_input, width=22)
+        entry.pack(side="left", fill="x", expand=True)
+        entry.bind("<Return>", self._save_preferred_from_entry)
+        ttk.Button(
+            entry_frame, text=self._preferred_message("save"), command=self._save_preferred_from_entry
+        ).pack(side="left", padx=(6, 0))
+        actions = ttk.Frame(inner)
+        actions.pack(fill="x", pady=(8, 0))
+        for key, command in (
+            ("up", partial(self._edit_preferred_order, -1)),
+            ("down", partial(self._edit_preferred_order, 1)),
+            ("remove", partial(self._edit_preferred_order, None)),
+            ("done", dialog.destroy),
+        ):
+            ttk.Button(actions, text=self._preferred_message(key), command=command).pack(
+                side="left", padx=(0, 4)
+            )
+        ttk.Label(
+            inner, textvariable=self._preferred_status, wraplength=415, justify="left",
+        ).pack(anchor="w", pady=(6, 0))
+        dialog.bind("<Escape>", lambda _event: dialog.destroy())
+        dialog.bind("<Map>", lambda event: dialog.grab_set() if event.widget is dialog else None)
+        dialog.bind("<Destroy>", self._close_preferred_manager)
+        self._reload_preferred_manager()
+        entry.focus_set()
+
+    def _close_preferred_manager(self, event) -> None:
+        if event.widget is self._preferred_dialog:
+            self._preferred_dialog = None
+            self._preferred_list = None
+
+    def _reload_preferred_manager(self, selected: int | None = None) -> None:
+        box = self._preferred_list
+        if box is None:
+            return
+        favorites = get_preferred_streamers(self._settings)
+        box.delete(0, "end")
+        for i, login in enumerate(favorites, start=1):
+            box.insert("end", f"{i}. @{login}")
+        if selected is not None and 0 <= selected < len(favorites):
+            box.selection_set(selected)
+            box.see(selected)
+
+    def _edit_preferred_order(self, move: int | None) -> None:
+        box = self._preferred_list
+        if box is None or not box.curselection():
+            return
+        index = box.curselection()[0]
+        favorites = list(get_preferred_streamers(self._settings))
+        if move is None:
+            del favorites[index]
+            self._save_preferred_streamers(tuple(favorites), min(index, len(favorites) - 1))
+        elif 0 <= index + move < len(favorites):
+            favorites[index], favorites[index + move] = favorites[index + move], favorites[index]
+            self._save_preferred_streamers(tuple(favorites), index + move)
 
     def _build_game_catalog(self, parent: ttk.Frame) -> None:
         t = lambda key: _("gui", "settings", "catalog", key)
@@ -3668,7 +3910,11 @@ class SettingsPanel:
             self._update_button.state(["disabled"])
 
     def _update_action(self) -> None:
-        if self._update_task is not None or not dropforge_update.is_supported_install():
+        if (
+            self._update_task is not None
+            or not dropforge_update.is_supported_install()
+            or getattr(getattr(self, "_account_profiles", None), "pending", None)
+        ):
             return
         release = self._pending_release
         if release is not None:
@@ -3678,6 +3924,11 @@ class SettingsPanel:
                 parent=self._update_card.winfo_toplevel(), default=messagebox.NO,
             ):
                 return
+        if (
+            self._update_task is not None
+            or getattr(getattr(self, "_account_profiles", None), "pending", None)
+        ):
+            return
         self._update_button.state(["disabled"])
         self._update_task = asyncio.create_task(self._perform_update_action(release))
 

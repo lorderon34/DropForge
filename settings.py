@@ -7,6 +7,7 @@ from yarl import URL
 from utils import json_load, json_save
 from constants import SETTINGS_PATH, DEFAULT_LANG, PriorityMode
 from window_state import WindowGeometry
+from preferred_streamer import normalize_preferred_streamers
 
 if TYPE_CHECKING:
     from main import ParsedArgs
@@ -24,6 +25,7 @@ class SettingsFile(TypedDict):
     autostart_tray: bool
     close_behavior: CloseBehavior
     preferred_streamer: str
+    preferred_streamers: list[str] | None
     connection_quality: int
     tray_notifications: bool
     enable_badges_emotes: bool
@@ -40,6 +42,7 @@ default_settings: SettingsFile = {
     "autostart_tray": False,
     "close_behavior": "ask",
     "preferred_streamer": "",
+    "preferred_streamers": None,
     "connection_quality": 1,
     "language": DEFAULT_LANG,
     "tray_notifications": True,
@@ -68,6 +71,7 @@ class Settings:
     autostart_tray: bool
     close_behavior: CloseBehavior
     preferred_streamer: str
+    preferred_streamers: list[str] | None
     connection_quality: int
     tray_notifications: bool
     enable_badges_emotes: bool
@@ -79,6 +83,12 @@ class Settings:
 
     def __init__(self, args: ParsedArgs):
         self._settings: SettingsFile = json_load(SETTINGS_PATH, default_settings)
+        favorite_data = self._settings.get("preferred_streamers")
+        if favorite_data is None:
+            favorite_data = self._settings.get("preferred_streamer", "")
+        favorites = list(normalize_preferred_streamers(favorite_data))
+        self._settings["preferred_streamers"] = favorites
+        self._settings["preferred_streamer"] = favorites[0] if favorites else ""
         self._args: ParsedArgs = args
         self._altered: bool = False
 

@@ -10,7 +10,12 @@ from unittest.mock import AsyncMock, Mock
 from channel import Channel, Stream
 from constants import State
 from exceptions import ExitRequest, GQLException
-from preferred_streamer import normalize_preferred_streamer
+from preferred_streamer import (
+    MAX_PREFERRED_STREAMERS,
+    get_preferred_streamers,
+    normalize_preferred_streamer,
+    normalize_preferred_streamers,
+)
 from twitch import Twitch
 from utils import AwaitableValue, Game
 
@@ -94,6 +99,26 @@ class PreferredLoginTest(unittest.TestCase):
             with self.subTest(value=value):
                 self.assertIsNone(normalize_preferred_streamer(value))
 
+    def test_list_normalizes_deduplicates_and_caps_in_input_order(self):
+        names = [
+            "@Second", "https://www.twitch.tv/First", "", "second",
+            "https://wrong.example/badname", 42, "Third",
+            *(f"stream{i}" for i in range(15)),
+        ]
+        normalized = normalize_preferred_streamers(names)
+        self.assertEqual(len(normalized), MAX_PREFERRED_STREAMERS)
+        self.assertEqual(normalized[:4], ("second", "first", "third", "stream0"))
+        self.assertEqual(normalized[-1], "stream6")
+
+    def test_legacy_setting_is_only_used_when_canonical_setting_is_absent(self):
+        settings = SimpleNamespace(preferred_streamer=" @OldFavorite ")
+        self.assertEqual(get_preferred_streamers(settings), ("oldfavorite",))
+        self.assertEqual(normalize_preferred_streamers(settings.preferred_streamer), ("oldfavorite",))
+        settings.preferred_streamers = []
+        self.assertEqual(get_preferred_streamers(settings), ())
+        settings.preferred_streamers = ["@NewFavorite"]
+        self.assertEqual(get_preferred_streamers(settings), ("newfavorite",))
+
 
 class PreferredChoiceTest(unittest.TestCase):
     def setUp(self):
@@ -127,6 +152,47 @@ class PreferredChoiceTest(unittest.TestCase):
         self.assertIs(self.client._pick_channel(), self.primary)
         self.client.watching_channel.set(self.primary)
         self.assertIsNone(self.client._pick_channel())
+
+    def test_uses_first_eligible_favorite_and_restores_it_after_return(self):
+        backup = make_channel(self.client, 124, "backup", GAME_A, acl=True)
+        self.client.settings.preferred_streamers = ["favorite", "backup"]
+        self.assertIs(self.client._pick_channel(), self.favorite)
+        fresh = self.favorite._stream
+        self.favorite._stream = None
+        self.assertIs(self.client._pick_channel(), backup)
+        self.client.watching_channel.set(backup)
+        self.client.watch = Mock()
+        self.favorite._stream = fresh
+        self.client.on_channel_update(self.favorite, None, fresh)
+        self.client.watch.assert_called_once_with(self.favorite)
+        self.client.watching_channel.set(self.favorite)
+        self.assertFalse(self.client.should_switch(backup))
+        self.client.settings.preferred_streamers = ["backup", "favorite"]
+        self.assertTrue(self.client.should_switch(backup))
+        self.favorite._stream = None
+        backup._stream = None
+        self.assertIs(self.client._pick_channel(), self.primary)
+
+    def test_removed_preferences_drop_only_preference_exclusive_channels(self):
+        backup = make_channel(self.client, 124, "backup")
+        was_independently_discovered = make_channel(self.client, 125, "old_regular")
+        obsolete = make_channel(self.client, 126, "old_extra")
+        backup.preferred_only = True
+        obsolete.preferred_only = True
+        self.client.settings.preferred_streamers = ["backup"]
+        self.assertEqual(
+            self.client._removed_preferred_channels(set(self.client.channels.values())),
+            {obsolete},
+        )
+        self.client.settings.preferred_streamers = []
+        self.assertEqual(
+            self.client._removed_preferred_channels({backup, obsolete, was_independently_discovered}),
+            {backup, obsolete},
+        )
+        self.client.watch = Mock()
+        self.client.channels.pop(obsolete.id)
+        self.client.on_channel_update(obsolete, None, obsolete._stream)
+        self.client.watch.assert_not_called()
 
     def test_manual_switch_is_one_selection_not_a_persistent_override(self):
         self.client.gui.channels.get_selection.return_value = self.primary
@@ -164,17 +230,77 @@ class PreferredDiscoveryTest(unittest.IsolatedAsyncioTestCase):
     async def test_direct_lookup_outside_directory_and_verified_drops(self):
         self.client.gql_request.side_effect = [stream_response(), drops_response("5002")]
         candidates = {self.primary}
-        self.assertFalse(await self.client._include_preferred_streamer(candidates))
+        self.assertFalse(await self.client._include_preferred_streamers(candidates))
         favorite = next(ch for ch in candidates if ch.login == "favorite")
         self.assertTrue(self.client.can_watch(favorite))
         self.assertEqual(self.client.gql_request.await_count, 2)
         self.assertEqual(self.client.gql_request.await_args_list[0].args[0]["variables"]["channel"], "favorite")
         self.assertEqual(self.client.gql_request.await_args_list[1].args[0]["variables"]["channelID"], "123")
 
+    async def test_multi_discovery_concurrency_and_limit(self):
+        self.client.settings.preferred_streamers = [f"stream{i}" for i in range(14)]
+        active = 0
+        peak = 0
+
+        async def query(op):
+            nonlocal active, peak
+            active += 1
+            peak = max(active, peak)
+            try:
+                await asyncio.sleep(.01)
+                login = op["variables"]["channel"]
+                return stream_response(login=login, channel_id=500+int(login[6:]), online=False)
+            finally:
+                active -= 1
+
+        self.client.gql_request.side_effect = query
+        candidates = {self.primary}
+        self.assertFalse(await self.client._include_preferred_streamers(candidates))
+        self.assertGreater(peak, 1)
+        self.assertLessEqual(peak, self.client.PREFERRED_LOOKUP_CONCURRENCY)
+        self.assertEqual(self.client.gql_request.await_count, MAX_PREFERRED_STREAMERS)
+        self.assertEqual(len(candidates), MAX_PREFERRED_STREAMERS+1)
+        self.assertTrue(all(c.preferred_only for c in candidates if c is not self.primary))
+
+    async def test_batch_timeout_retains_quick_favorite_and_cancels_hung_lookup(self):
+        self.client.settings.preferred_streamers = ["favorite", "backup"]
+        self.client.PREFERRED_BATCH_TIMEOUT = .04
+        self.client.PREFERRED_LOOKUP_TIMEOUT = 4
+        cancelled = asyncio.Event()
+        old = make_channel(self.client, 123, "favorite", GAME_B)
+
+        async def query(op):
+            variables = op["variables"]
+            if "channelID" in variables:
+                return drops_response("5002")
+            if variables["channel"] == "backup":
+                return stream_response(login="backup", channel_id=124)
+            try:
+                await asyncio.Event().wait()
+            finally:
+                cancelled.set()
+
+        self.client.gql_request.side_effect = query
+        candidates = {self.primary, old}
+        await self.client._include_preferred_streamers(candidates)
+        self.assertTrue(cancelled.is_set())
+        self.assertFalse(self.client.can_watch(old))
+        backup = next(c for c in candidates if c.login == "backup")
+        self.client.channels[backup.id] = backup
+        self.assertIs(self.client._pick_channel(), backup)
+        backup._stream = None
+        self.assertIs(self.client._pick_channel(), self.primary)
+
+    async def test_does_not_resolve_favorites_when_there_are_no_wanted_games(self):
+        self.client.settings.preferred_streamers = ["favorite", "backup"]
+        self.client.wanted_games = []
+        self.assertFalse(await self.client._include_preferred_streamers({self.primary}))
+        self.client.gql_request.assert_not_called()
+
     async def test_keeps_offline_favorite_with_no_drops_request(self):
         self.client.gql_request.return_value = stream_response(online=False)
         candidates = {self.primary}
-        await self.client._include_preferred_streamer(candidates)
+        await self.client._include_preferred_streamers(candidates)
         favorite = next(ch for ch in candidates if ch.login == "favorite")
         self.assertTrue(favorite.offline)
         self.assertFalse(self.client.can_watch(favorite))
@@ -184,7 +310,7 @@ class PreferredDiscoveryTest(unittest.IsolatedAsyncioTestCase):
     async def test_available_drops_for_another_game_do_not_confirm_favorite(self):
         self.client.gql_request.side_effect = [stream_response(), drops_response("5001")]
         candidates = {self.primary}
-        await self.client._include_preferred_streamer(candidates)
+        await self.client._include_preferred_streamers(candidates)
         favorite = next(ch for ch in candidates if ch.login == "favorite")
         self.assertTrue(favorite.online)
         self.assertFalse(self.client.can_watch(favorite))
@@ -223,15 +349,15 @@ class PreferredDiscoveryTest(unittest.IsolatedAsyncioTestCase):
     async def test_failed_lookup_defers_to_ordinary_selector_without_interrupting(self):
         favorite = make_channel(self.client, 123, "favorite", GAME_B)
         self.client.gql_request.side_effect = GQLException("test network error")
-        await self.client._include_preferred_streamer({self.primary, favorite})
+        await self.client._include_preferred_streamers({self.primary, favorite})
         self.assertIs(self.client._pick_channel(), self.primary)
         self.client.gql_request.side_effect = ExitRequest()
         with self.assertRaises(ExitRequest):
-            await self.client._include_preferred_streamer(set())
+            await self.client._include_preferred_streamers(set())
 
     async def test_empty_preference_uses_no_new_lookup(self):
         self.client.settings.preferred_streamer = ""
-        self.assertFalse(await self.client._include_preferred_streamer({self.primary}))
+        self.assertFalse(await self.client._include_preferred_streamers({self.primary}))
         self.client.gql_request.assert_not_called()
 
     async def test_change_during_lookup_does_not_add_stale_favorite(self):
@@ -241,5 +367,5 @@ class PreferredDiscoveryTest(unittest.IsolatedAsyncioTestCase):
 
         self.client.gql_request.side_effect = resolve
         candidates = {self.primary}
-        self.assertTrue(await self.client._include_preferred_streamer(candidates))
+        self.assertTrue(await self.client._include_preferred_streamers(candidates))
         self.assertEqual(candidates, {self.primary})

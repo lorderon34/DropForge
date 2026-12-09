@@ -99,16 +99,34 @@ SCRIPTS_PATH = Path(VENV_PATH, SYS_SCRIPTS)
 # Translations path
 # NOTE: These don't have to be available to the end-user, so the path points to the internal dir
 LANG_PATH = _resource_path("lang")
-# Other Paths
-LOG_PATH = Path(WORKING_DIR, "log.txt")
-DUMP_PATH = Path(WORKING_DIR, "dump.dat")
+# Shared installation data: the lock and image cache must not move with the account.
 LOCK_PATH = Path(WORKING_DIR, "lock.file")
 CACHE_PATH = Path(WORKING_DIR, "cache")
 CACHE_DB = Path(CACHE_PATH, "mapping.json")
-COOKIES_PATH = Path(WORKING_DIR, "cookies.jar")
-SETTINGS_PATH = Path(WORKING_DIR, "settings.json")
-DROP_HISTORY_PATH = Path(WORKING_DIR, "drop-history.json")
-GAME_PROFILES_PATH = Path(WORKING_DIR, "game-profiles.json")
+
+# Legacy/default profile keeps the exact old paths. main.py selects any other
+# account before importing runtime modules that bind these Path constants.
+ACCOUNT_DATA_DIR = WORKING_DIR
+LOG_PATH = ACCOUNT_DATA_DIR / "log.txt"
+DUMP_PATH = ACCOUNT_DATA_DIR / "dump.dat"
+COOKIES_PATH = ACCOUNT_DATA_DIR / "cookies.jar"
+SETTINGS_PATH = ACCOUNT_DATA_DIR / "settings.json"
+DROP_HISTORY_PATH = ACCOUNT_DATA_DIR / "drop-history.json"
+GAME_PROFILES_PATH = ACCOUNT_DATA_DIR / "game-profiles.json"
+
+
+def configure_account_data_dir(directory: Path) -> None:
+    global ACCOUNT_DATA_DIR, LOG_PATH, DUMP_PATH, COOKIES_PATH, SETTINGS_PATH
+    global DROP_HISTORY_PATH, GAME_PROFILES_PATH
+    ACCOUNT_DATA_DIR = directory
+    LOG_PATH = directory / "log.txt"
+    DUMP_PATH = directory / "dump.dat"
+    COOKIES_PATH = directory / "cookies.jar"
+    SETTINGS_PATH = directory / "settings.json"
+    DROP_HISTORY_PATH = directory / "drop-history.json"
+    GAME_PROFILES_PATH = directory / "game-profiles.json"
+
+
 # Typing
 JsonType = Dict[str, Any]
 URLType = NewType("URLType", str)
