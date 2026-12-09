@@ -271,7 +271,38 @@
             "percent_progress": "{percent} de {minutes} minutos",
             "minutes_progress": "{minutes} minutos"
         },
+        "close_window": {
+            "preference": "Ao fechar a janela",
+            "title": "Fechar o DropForge?",
+            "message": "Minimize para a bandeja para manter o DropForge ativo ou saia para encerrá-lo.",
+            "message_no_tray": "Minimize a janela para manter o DropForge ativo ou saia para encerrá-lo.",
+            "tray_unavailable": "A bandeja não está disponível. O DropForge continua aberto, minimizado na barra de tarefas.",
+            "remember": "Lembrar minha escolha",
+            "ask": "Perguntar sempre",
+            "tray": "Minimizar para a bandeja",
+            "minimize": "Minimizar a janela",
+            "quit": "Sair do DropForge",
+            "cancel": "Cancelar"
+        },
         "settings": {
+            "updates": {
+                "title": "Atualizações",
+                "current": "Versão instalada: {version}",
+                "manual": "Versão {version}. A atualização pelo app requer o executável do Windows.",
+                "check": "Verificar atualizações",
+                "releases": "Ver versões no GitHub",
+                "checking": "Consultando as versões oficiais no GitHub…",
+                "available": "A versão {version} está disponível.",
+                "current_latest": "A versão {version} está atualizada.",
+                "install": "Baixar e reiniciar",
+                "confirm": "Instalar a versão {version} e reiniciar o DropForge? As configurações e sessões serão mantidas.",
+                "downloading": "Baixando e verificando a atualização para Windows…",
+                "restart": "Atualização verificada. Reiniciando o DropForge…",
+                "network": "Não foi possível consultar o GitHub. Tente novamente ou abra a página de versões.",
+                "integrity": "O pacote Windows não passou na verificação. Nada foi alterado.",
+                "unsupported": "Esta versão precisa de atualização manual. Abra o GitHub para baixá-la.",
+                "install_failed": "Não foi possível preparar a atualização. Confira se a pasta permite gravação e tente novamente."
+            },
             "description": "Conecte suas contas, organize os jogos e ajuste as preferências.",
             "youtube": {
                 "browser_intro": "Assista pelo YouTube com a conta Google que já usa no navegador. Para assistir, você não precisa configurar OAuth.",

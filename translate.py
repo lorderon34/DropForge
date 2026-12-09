@@ -311,6 +311,19 @@ class GUIDiagnostics(TypedDict):
     tips: GUIDiagnosticTips
 
 
+class GUICloseWindow(TypedDict):
+    preference: str
+    title: str
+    message: str
+    message_no_tray: str
+    remember: str
+    ask: str
+    tray: str
+    minimize: str
+    quit: str
+    cancel: str
+
+
 class GUISettingsGeneral(TypedDict):
     name: str
     appearance: str
@@ -418,7 +431,27 @@ class GUIYouTube(TypedDict):
     partners: str
 
 
+class GUIUpdates(TypedDict):
+    title: str
+    current: str
+    manual: str
+    check: str
+    releases: str
+    checking: str
+    available: str
+    current_latest: str
+    install: str
+    confirm: str
+    downloading: str
+    restart: str
+    network: str
+    integrity: str
+    unsupported: str
+    install_failed: str
+
+
 class GUISettings(TypedDict):
+    updates: GUIUpdates
     youtube: GUIYouTube
     description: str
     sections: GUISettingsSections
@@ -462,6 +495,7 @@ class GUIMessages(TypedDict):
     hud: GUIHUD
     history: GUIHistory
     diagnostics: GUIDiagnostics
+    close_window: GUICloseWindow
     tabs: GUITabs
     tray: GUITray
     login: GUILoginForm
@@ -772,7 +806,38 @@ default_translation: Translation = {
             "percent_progress": "{percent} of {minutes} minutes",
             "minutes_progress": "{minutes} minutes",
         },
+        "close_window": {
+            "preference": "When I close the window",
+            "title": "Close DropForge?",
+            "message": "Minimize to the tray to keep DropForge running, or quit to stop it.",
+            "message_no_tray": "Minimize the window to keep DropForge running, or quit to stop it.",
+            "tray_unavailable": "The system tray is unavailable. DropForge is still running, minimized on the taskbar.",
+            "remember": "Remember my choice",
+            "ask": "Ask every time",
+            "tray": "Minimize to tray",
+            "minimize": "Minimize window",
+            "quit": "Quit DropForge",
+            "cancel": "Cancel",
+        },
         "settings": {
+            "updates": {
+                "title": "Updates",
+                "current": "Installed version: {version}",
+                "manual": "Version {version}. The built-in updater requires the Windows executable.",
+                "check": "Check for updates",
+                "releases": "View GitHub releases",
+                "checking": "Checking official GitHub releases…",
+                "available": "Version {version} is available.",
+                "current_latest": "Version {version} is up to date.",
+                "install": "Download and restart",
+                "confirm": "Install version {version} and restart DropForge? Your settings and sessions will be kept.",
+                "downloading": "Downloading and verifying the Windows update…",
+                "restart": "Update verified. Restarting DropForge…",
+                "network": "Couldn't reach the official releases. Try again or open GitHub.",
+                "integrity": "The Windows package did not pass verification. Nothing changed.",
+                "unsupported": "This version needs a manual update. Open GitHub to download it.",
+                "install_failed": "Couldn't prepare the update. Check that this folder is writable and try again."
+            },
             "description": "Connect your accounts, organize games, and adjust preferences.",
             "youtube": {
                 "browser_intro": "Watch on YouTube with the Google account already signed in to your browser. No OAuth setup is needed to watch.",

@@ -75,6 +75,12 @@ If you do not have the file yet, click **How do I get the file?** for [Google's 
 
 YouTube rewards still require an eligible stream watched on YouTube and the game-account link specified by the campaign. DropForge does not simulate viewing or read or claim YouTube rewards. See [YouTube's reward eligibility guide](https://support.google.com/youtube/answer/9024948).
 
+### Updates and window behavior
+
+Open **Settings → Preferences → Updates → Check for updates** in the portable Windows executable. The updater uses numbered releases from the official DropForge GitHub repository, verifies the ZIP checksum, and keeps the previous executable as a backup. Installation runs only after your confirmation and preserves settings and sessions. If you are running an older build without the updater, install a current version manually once.
+
+The X button asks whether to quit or minimize to the tray by default. To skip the prompt, remember your choice in the dialog or change **Settings → Preferences → When closing the window**. On Windows, reopen DropForge from its notification-area icon (check the **^** menu for hidden icons). If the tray cannot show the icon, DropForge minimizes to the taskbar instead. The tray's **Exit** command still quits directly.
+
 ### Notes about the Windows build:
 
 - DropForge is packaged as a portable Windows executable with PyInstaller. The release includes a SHA-256 checksum for the Windows ZIP.

@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from typing import Any, TypedDict, TYPE_CHECKING
+from typing import Any, Literal, TypedDict, TYPE_CHECKING
 
 from yarl import URL
 
@@ -12,6 +12,9 @@ if TYPE_CHECKING:
     from main import ParsedArgs
 
 
+CloseBehavior = Literal["ask", "tray", "quit"]
+
+
 class SettingsFile(TypedDict):
     proxy: URL
     language: str
@@ -19,6 +22,7 @@ class SettingsFile(TypedDict):
     exclude: set[str]
     priority: list[str]
     autostart_tray: bool
+    close_behavior: CloseBehavior
     connection_quality: int
     tray_notifications: bool
     enable_badges_emotes: bool
@@ -33,6 +37,7 @@ default_settings: SettingsFile = {
     "exclude": set(),
     "dark_mode": True,
     "autostart_tray": False,
+    "close_behavior": "ask",
     "connection_quality": 1,
     "language": DEFAULT_LANG,
     "tray_notifications": True,
@@ -59,6 +64,7 @@ class Settings:
     exclude: set[str]
     priority: list[str]
     autostart_tray: bool
+    close_behavior: CloseBehavior
     connection_quality: int
     tray_notifications: bool
     enable_badges_emotes: bool

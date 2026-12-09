@@ -213,7 +213,7 @@ class MiniHUDTests(unittest.TestCase):
             def __init__(self, _name, _image, _title, menu):
                 self.menu = menu
 
-            def run(self):
+            def run(self, _setup=None):
                 pass
 
             def stop(self):
@@ -226,9 +226,12 @@ class MiniHUDTests(unittest.TestCase):
         manager = SimpleNamespace(
             progress=SimpleNamespace(_drop=None),
             show_hud=Mock(),
+            _root=Mock(),
         )
         tray = object.__new__(TrayIcon)
         tray._manager = manager
+        tray._start_timer = None
+        tray.icon = None
         tray._icon_state = "dropforge"
         tray._icon_images = {"dropforge": FakeImage()}
         tray.get_title = lambda _drop: "DropForge"
@@ -239,7 +242,8 @@ class MiniHUDTests(unittest.TestCase):
                 patch("gui.pystray.Menu", FakeMenu),
                 patch("gui.pystray.MenuItem", FakeMenuItem),
                 patch("gui.pystray.Icon", FakeIcon),
-                patch.object(loop, "run_in_executor", return_value=None),
+                patch("gui._CheckedWindowsTrayIcon", FakeIcon, create=True),
+                patch.object(loop, "run_in_executor", return_value=loop.create_future()),
             ):
                 tray._start()
                 hud_item = next(

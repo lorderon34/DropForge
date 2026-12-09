@@ -203,7 +203,11 @@ class SettingsPanelProfileWidgetsTests(unittest.TestCase):
             state_change=lambda _state: lambda: None,
             change_state=self.states.append,
         )
-        self.manager = SimpleNamespace(_twitch=self.twitch)
+        self.manager = SimpleNamespace(
+            _twitch=self.twitch,
+            _minimize_label=lambda: "Minimizar para a bandeja",
+            _get_close_behavior=lambda: "ask",
+        )
 
     def tearDown(self):
         self.root.destroy()

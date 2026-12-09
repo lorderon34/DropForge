@@ -17,6 +17,7 @@ from math import log10, ceil
 from dataclasses import dataclass
 from tkinter.font import Font, nametofont
 from functools import partial, cached_property
+from time import monotonic
 from datetime import datetime, timedelta, timezone
 from unicodedata import combining, normalize
 from tkinter import Tk, ttk, StringVar, DoubleVar, IntVar, filedialog
@@ -31,11 +32,14 @@ if sys.platform == "win32":
     import win32api
     import win32con
     import win32gui
+    from pystray._util import win32 as tray_win32
 
 if sys.platform == "darwin":
     import AppKit
 
+import dropforge_update
 import youtube_account
+from version import __version__
 from translate import _
 from cache import ImageCache
 from campaign_agenda import (
@@ -79,7 +83,7 @@ if sys.platform == "win32":
 if TYPE_CHECKING:
     from twitch import Twitch
     from channel import Channel
-    from settings import Settings
+    from settings import CloseBehavior, Settings
     from inventory import DropsCampaign, TimedDrop
 
 
@@ -1070,8 +1074,8 @@ class LoginForm:
 
     async def ask_login(self) -> LoginData:
         self.update(_("gui", "login", "required"), None)
-        # ensure the window isn't hidden into tray when this runs
-        self._manager.grab_attention(sound=False)
+        # Do not reopen a window that the user chose to keep in the tray.
+        self._manager.grab_attention(sound=False, preserve_tray=True)
         while True:
             self._manager.print(_("gui", "login", "request"))
             await self.wait_for_login_press()
@@ -1097,8 +1101,8 @@ class LoginForm:
 
     async def ask_enter_code(self, page_url: URL, user_code: str) -> None:
         self.update(_("gui", "login", "required"), None)
-        # ensure the window isn't hidden into tray when this runs
-        self._manager.grab_attention(sound=False)
+        # Do not reopen a window that the user chose to keep in the tray.
+        self._manager.grab_attention(sound=False, preserve_tray=True)
         self._manager.print(_("gui", "login", "request"))
         await self.wait_for_login_press()
         self._manager.print(f"Enter this code on the Twitch's device activation page: {user_code}")
@@ -1675,12 +1679,35 @@ class ChannelList:
         self._table.delete(iid)
 
 
+if sys.platform == "win32":
+    class _CheckedWindowsTrayIcon(pystray.Icon):
+        def _show(self) -> None:
+            # The pystray backend does not check the return from NIM_ADD.
+            # Only report visibility after the Windows shell accepts this icon.
+            self._assert_icon_handle()
+            data = tray_win32.NOTIFYICONDATAW(
+                cbSize=ctypes.sizeof(tray_win32.NOTIFYICONDATAW),
+                hWnd=self._hwnd,
+                hID=id(self),
+                uFlags=tray_win32.NIF_MESSAGE | tray_win32.NIF_ICON | tray_win32.NIF_TIP,
+                uCallbackMessage=tray_win32.WM_NOTIFY,
+                hIcon=self._icon_handle,
+                szTip=self.title,
+            )
+            if not tray_win32.Shell_NotifyIcon(tray_win32.NIM_ADD, data):
+                raise OSError("Windows did not register the notification-area icon")
+
+
 class TrayIcon:
     TITLE = APP_NAME
 
     def __init__(self, manager: GUIManager, master: ttk.Widget):
         self._manager = manager
         self.icon: pystray.Icon | None = None  # type: ignore[unused-ignore]
+        self._minimize_pending = False
+        self._starting = False
+        self._start_deadline = 0.0
+        self._start_timer: str | None = None
         self._icon_images: dict[str, Image_module.Image] = {
             "dropforge": Image_module.open(resource_path("icons/dropforge.ico")),
             "active": Image_module.open(resource_path("icons/dropforge-active.ico")),
@@ -1750,36 +1777,117 @@ class TrayIcon:
             pystray.Menu.SEPARATOR,
             pystray.MenuItem(_("gui", "tray", "quit"), bridge(self.quit)),
         )
-        self.icon = pystray.Icon(
+        icon_type = _CheckedWindowsTrayIcon if sys.platform == "win32" else pystray.Icon
+        self.icon = icon = icon_type(
             "dropforge", self._icon_images[self._icon_state], self.get_title(drop), menu
         )
-        # self.icon.run_detached()
-        loop.run_in_executor(None, self.icon.run)
+        self._starting = True
+        self._start_deadline = monotonic() + 4
+        root = self._manager._root
+
+        def setup(ready_icon):
+            failed = False
+            try:
+                # The backend has initialized its native icon by the time setup runs.
+                ready_icon.visible = True
+            except Exception:
+                failed = True
+            loop.call_soon_threadsafe(self._on_tray_ready, ready_icon, failed)
+
+        def finished(future):
+            try:
+                future.result()
+            except asyncio.CancelledError:
+                return
+            except Exception:
+                logger.exception("Notification area backend failed")
+            if self.icon is icon:
+                self.icon = None
+                self._starting = False
+                self._cancel_start_timer()
+                if self._minimize_pending or root.state() == "withdrawn":
+                    self._tray_unavailable()
+
+        loop.run_in_executor(None, icon.run, setup).add_done_callback(finished)
+        self._start_timer = root.after(4000, self._tray_start_timeout, icon)
+
+    def _cancel_start_timer(self) -> None:
+        if self._start_timer is not None:
+            self._manager._root.after_cancel(self._start_timer)
+            self._start_timer = None
+
+    @property
+    def minimized(self) -> bool:
+        return self._minimize_pending or (
+            self.icon is not None
+            and self.icon.visible
+            and self._manager._root.state() == "withdrawn"
+        )
+
+    def _tray_start_timeout(self, icon) -> None:
+        self._start_timer = None
+        if self.icon is icon and self._starting and self._minimize_pending:
+            self._tray_unavailable()
+
+    def _on_tray_ready(self, icon, failed: bool) -> None:
+        if self.icon is not icon:
+            icon.stop()
+            return
+        self._starting = False
+        self._cancel_start_timer()
+        if failed:
+            if self._minimize_pending:
+                self._tray_unavailable()
+        elif self._minimize_pending:
+            self._minimize_pending = False
+            self._manager._root.withdraw()
+        else:
+            self._hide_icon()
+
+    def _tray_unavailable(self) -> None:
+        self._minimize_pending = False
+        self._manager.print(_("gui", "close_window", "tray_unavailable"))
+        self._manager._root.iconify()
+
+    def _hide_icon(self) -> None:
+        if self.icon is not None and self.icon.visible:
+            try:
+                self.icon.visible = False
+            except Exception:
+                logger.warning("Unable to hide the notification-area icon", exc_info=True)
 
     def stop(self):
+        self._minimize_pending = False
+        self._cancel_start_timer()
         if self.icon is not None:
-            self.icon.stop()
-            self.icon = None
+            icon, self.icon = self.icon, None
+            icon.stop()
 
     def quit(self):
         self._manager.close()
 
     def minimize(self):
-        if sys.platform == "darwin":
+        if sys.platform == "darwin" or self._minimize_pending:
             return
-        if self.icon is None:
-            self._start()
-        else:
-            self.icon.visible = True
-        self._manager._root.withdraw()
+        self._minimize_pending = True
+        try:
+            if self.icon is None:
+                self._start()
+            elif self._starting:
+                if monotonic() >= self._start_deadline:
+                    self._tray_unavailable()
+            else:
+                self.icon.visible = True
+                self._minimize_pending = False
+                self._manager._root.withdraw()
+        except Exception:
+            logger.exception("Unable to minimize to the notification area")
+            self._tray_unavailable()
 
     def restore(self):
-        if self.icon is not None:
-            # self.stop()
-            self.icon.visible = False
-        self._manager._root.deiconify()
-        if self._manager._pending_window_position is not None:
-            self._manager._root.after(250, self._manager._apply_pending_window_position)
+        self._minimize_pending = False
+        self._manager._show_window()
+        self._hide_icon()
 
     def notify(
         self, message: str, title: str | None = None, duration: float = 10
@@ -2917,6 +3025,13 @@ class SettingsPanel:
                 master, int(self._settings.available_drops_check)
             ),
         }
+        self._close_choices: dict[CloseBehavior, str] = {
+            "ask": _("gui", "close_window", "ask"),
+            "tray": self._manager._minimize_label(),
+            "quit": _("gui", "close_window", "quit"),
+        }
+        self._close_choice = StringVar(master)
+        self.refresh_close_behavior()
         self._game_names: set[str] = set()
         self._game_art: dict[str, URLType] = {}
         self._game_icons: dict[str, PhotoImage] = {}
@@ -3413,6 +3528,14 @@ class SettingsPanel:
                 startup, text=general("tray").strip(": "), variable=self._vars["tray"],
                 command=self.update_autostart, style="Settings.TCheckbutton",
             ).grid(column=0, row=3, sticky="w", pady=3)
+        ttk.Label(
+            startup, text=_("gui", "close_window", "preference"), style="SettingsMuted.TLabel",
+        ).grid(column=0, row=4, sticky="w", pady=(8, 3))
+        self._close_choice_combo = SelectCombobox(
+            startup, values=tuple(self._close_choices.values()),
+            textvariable=self._close_choice, command=self._select_close_behavior,
+        )
+        self._close_choice_combo.grid(column=0, row=5, sticky="ew", pady=(0, 3))
 
         self._advanced = self._card(page, advanced("name"))
         self._advanced.grid(column=0, row=1, columnspan=2, sticky="ew")
@@ -3439,6 +3562,82 @@ class SettingsPanel:
         )
         self._proxy.config(validatecommand=partial(proxy_validate, self._proxy, self._settings))
         self._proxy.grid(column=1, row=3, sticky="ew", pady=(7, 0))
+        self._build_updates(page)
+
+    @staticmethod
+    def _update_text(key, **fields):
+        return _("gui", "settings", "updates", key).format(**fields)
+
+    def _build_updates(self, page: ttk.Frame) -> None:
+        panel = self._card(page, self._update_text("title"))
+        panel.grid(column=0, row=2, columnspan=2, sticky="ew", pady=(8, 0))
+        self._update_card = panel
+        self._pending_release: dropforge_update.Release | None = None
+        self._update_task: asyncio.Task[None] | None = None
+        self._update_status = StringVar(panel, self._update_text("current", version=__version__))
+        ttk.Label(panel, textvariable=self._update_status, style="SettingsMuted.TLabel",
+                  wraplength=620).grid(row=1, column=0, sticky="w", pady=(5, 5))
+        controls = ttk.Frame(panel, style="SettingsBody.TFrame")
+        controls.grid(row=2, column=0, sticky="w")
+        self._update_button = ttk.Button(controls, text=self._update_text("check"),
+                                         command=self._update_action)
+        self._update_button.grid(row=0, column=0, padx=(0, 6))
+        ttk.Button(controls, text=self._update_text("releases"),
+                   command=partial(webopen, dropforge_update.RELEASES_URL)).grid(row=0, column=1)
+        if not dropforge_update.is_supported_install():
+            self._update_status.set(self._update_text("manual", version=__version__))
+            self._update_button.state(["disabled"])
+
+    def _update_action(self) -> None:
+        if self._update_task is not None or not dropforge_update.is_supported_install():
+            return
+        release = self._pending_release
+        if release is not None:
+            from tkinter import messagebox
+            if not messagebox.askyesno(
+                self._update_text("title"), self._update_text("confirm", version=release.version),
+                parent=self._update_card.winfo_toplevel(), default=messagebox.NO,
+            ):
+                return
+        self._update_button.state(["disabled"])
+        self._update_task = asyncio.create_task(self._perform_update_action(release))
+
+    async def _perform_update_action(self, release: dropforge_update.Release | None) -> None:
+        restarting = False
+        try:
+            if release is None:
+                self._update_status.set(self._update_text("checking"))
+                self._pending_release = await dropforge_update.check_update(__version__)
+                if self._pending_release is not None:
+                    self._update_status.set(self._update_text("available", version=self._pending_release.version))
+                    self._update_button.configure(text=self._update_text("install"))
+                else:
+                    self._update_status.set(self._update_text("current_latest", version=__version__))
+            else:
+                self._update_status.set(self._update_text("downloading"))
+                stage = await dropforge_update.prepare_update(release)
+                dropforge_update.start_installer(stage, portuguese=_.current == "Português")
+                restarting = True
+                self._update_status.set(self._update_text("restart"))
+                self._manager.close()
+        except dropforge_update.UpdateError as exc:
+            self._update_status.set(self._update_text(exc.args[0]))
+        except OSError:
+            self._update_status.set(self._update_text("install_failed"))
+        finally:
+            self._update_task = None
+            if not restarting:
+                self._update_button.state(["!disabled"])
+
+    def refresh_close_behavior(self) -> None:
+        self._close_choice.set(self._close_choices[self._manager._get_close_behavior()])
+
+    def _select_close_behavior(self, _event: tk.Event) -> None:
+        selection = self._close_choice.get()
+        for behavior, label in self._close_choices.items():
+            if selection == label:
+                self._manager._set_close_behavior(behavior)
+                return
 
     def _preference_check(self, master: ttk.Frame, key: str, text: str, row: int) -> None:
         variable = self._vars[key]
@@ -4290,6 +4489,7 @@ class GUIManager:
         self._session_started = datetime.now(timezone.utc)
         self._poll_task: asyncio.Task[NoReturn] | None = None
         self._close_requested = asyncio.Event()
+        self._close_dialog: tk.Toplevel | None = None
         self._diagnostics_window: tk.Toplevel | None = None
         self._hud_window: MiniHUD | None = None
         self._root = root = Tk(className=WINDOW_TITLE)
@@ -4379,30 +4579,19 @@ class GUIManager:
         logger.addHandler(self._handler)
         if (logging_level := logger.getEffectiveLevel()) < logging.ERROR:
             self.print(f"Logging level: {logging.getLevelName(logging_level)}")
-        # gracefully handle Windows shutdown closing the application
+        root.protocol("WM_DELETE_WINDOW", self.request_window_close)
         if sys.platform == "win32":
             # NOTE: this root.update() is required for the below to work - don't remove
             root.update()
             self._message_map = {
-                # window close request
-                win32con.WM_CLOSE: self.close,
-                # shutdown request
-                win32con.WM_QUERYENDSESSION: self.close,
+                # Allow Windows to proceed. Only request exit once it commits to ending
+                # the session, not while another app could still cancel the shutdown.
+                win32con.WM_QUERYENDSESSION: self._allow_windows_shutdown,
+                win32con.WM_ENDSESSION: self._on_windows_end_session,
             }
-            # This hooks up the wnd_proc function as the message processor for the root window.
             self.old_wnd_proc = win32gui.SetWindowLong(
                 self._handle, win32con.GWL_WNDPROC, self.wnd_proc
             )
-            # This ensures all of this works when the application is withdrawn or iconified
-            ctypes.windll.user32.ShutdownBlockReasonCreate(
-                self._handle, ctypes.c_wchar_p(_("gui", "status", "exiting"))
-            )
-            # DEV NOTE: use this to remove the reason in the future
-            # ctypes.windll.user32.ShutdownBlockReasonDestroy(self._handle)
-        else:
-            # use old-style window closing protocol for non-windows platforms
-            root.protocol("WM_DELETE_WINDOW", self.close)
-            root.protocol("WM_DESTROY_WINDOW", self.close)
         # Save current theme and apply palette after widgets are created
         try:
             self._orig_theme_name = self._style.theme_use()
@@ -4621,11 +4810,116 @@ class GUIManager:
         if event.widget is self._root:
             self._capture_window_geometry()
 
+    @staticmethod
+    def _minimize_label() -> str:
+        name = "minimize" if sys.platform == "darwin" else "tray"
+        return _("gui", "close_window", name)
+
+    def _get_close_behavior(self) -> CloseBehavior:
+        value = getattr(self._twitch.settings, "close_behavior", "ask")
+        return value if value in ("ask", "tray", "quit") else "ask"
+
+    def _set_close_behavior(self, behavior: CloseBehavior) -> None:
+        settings = self._twitch.settings
+        settings.close_behavior = behavior
+        try:
+            settings.save()
+        except OSError:
+            logger.exception("Unable to save the window close preference")
+        self.settings.refresh_close_behavior()
+
+    def _minimize_for_close(self) -> None:
+        if sys.platform == "darwin":
+            self._root.iconify()
+        else:
+            self.tray.minimize()
+
+    @staticmethod
+    def _allow_windows_shutdown(*_args) -> int:
+        return 1
+
+    def _on_windows_end_session(self, ending: int, _flags: int) -> int:
+        if ending:
+            self.close()
+        return 0
+
+    def request_window_close(self) -> None:
+        if self.close_requested:
+            return
+        if self._close_dialog is not None:
+            self._close_dialog.lift()
+            return
+        behavior = self._get_close_behavior()
+        if behavior == "tray":
+            self._minimize_for_close()
+        elif behavior == "quit":
+            self.close()
+        else:
+            self._show_close_dialog()
+
+    def _dismiss_close_dialog(self) -> None:
+        dialog = self._close_dialog
+        self._close_dialog = None
+        if dialog is not None:
+            dialog.destroy()
+
+    def _show_close_dialog(self) -> None:
+        text = lambda key: _("gui", "close_window", key)
+        window = self._close_dialog = tk.Toplevel(self._root)
+        window.title(text("title"))
+        window.transient(self._root)
+        window.resizable(False, False)
+        remember = tk.BooleanVar(window, value=False)
+
+        def finish(behavior: CloseBehavior | None = None) -> None:
+            should_remember = behavior is not None and remember.get()
+            self._dismiss_close_dialog()
+            if behavior is None:
+                return
+            if should_remember:
+                self._set_close_behavior(behavior)
+            if behavior == "tray":
+                self._minimize_for_close()
+            elif behavior == "quit":
+                self.close()
+
+        frame = ttk.Frame(window, padding=16)
+        frame.pack(fill="both", expand=True)
+        message = "message_no_tray" if sys.platform == "darwin" else "message"
+        ttk.Label(frame, text=text(message), wraplength=410, justify="left").pack(
+            anchor="w", pady=(0, 12)
+        )
+        ttk.Checkbutton(
+            frame, text=text("remember"), variable=remember, style="Settings.TCheckbutton",
+        ).pack(anchor="w", pady=(0, 12))
+        buttons = ttk.Frame(frame)
+        buttons.pack(anchor="e")
+        ttk.Button(
+            buttons, text=self._minimize_label(), command=partial(finish, "tray"),
+        ).pack(side="left", padx=(0, 6))
+        ttk.Button(
+            buttons, text=text("quit"), command=partial(finish, "quit"),
+        ).pack(side="left", padx=(0, 6))
+        cancel = ttk.Button(buttons, text=text("cancel"), command=finish, default="active")
+        cancel.pack(side="left")
+
+        def on_map(event: tk.Event) -> None:
+            if event.widget is window:
+                window.grab_set()
+                cancel.focus_set()
+
+        def cancel_dialog(_event: tk.Event) -> str:
+            finish()
+            return "break"
+
+        window.bind("<Map>", on_map)
+        window.bind("<Escape>", cancel_dialog)
+        cancel.bind("<Return>", cancel_dialog)
+        window.protocol("WM_DELETE_WINDOW", finish)
+
     def close(self, *args) -> int:
-        """
-        Requests the GUI application to close.
-        The window itself will be closed in the closing sequence later.
-        """
+        """Request an explicit, orderly exit without prompting."""
+        self._dismiss_close_dialog()
         self._capture_window_geometry()
         if self._last_normal_geometry is not None:
             self._twitch.settings.window_geometry = self._last_normal_geometry
@@ -4653,7 +4947,9 @@ class GUIManager:
     def save(self, *, force: bool = False) -> None:
         self._cache.save(force=force)
 
-    def grab_attention(self, *, sound: bool = True):
+    def grab_attention(self, *, sound: bool = True, preserve_tray: bool = False):
+        if preserve_tray and self.tray.minimized:
+            return
         self.tray.restore()
         self._root.focus_set()
         if sound:

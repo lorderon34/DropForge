@@ -19,6 +19,14 @@ if __name__ == "__main__":
     from tkinter import messagebox
     from typing import NoReturn, TYPE_CHECKING
 
+    # The isolated updater exits before loading settings, accounts or the GUI.
+    if sys.argv[1:2] == ["--dropforge-apply-update"]:
+        from dropforge_update import run_installer
+        sys.exit(run_installer(sys.argv[2:3] == ["pt"]))
+    if "DROPFORGE_FINISHED_UPDATE" in os.environ:
+        from dropforge_update import cleanup_finished_update
+        cleanup_finished_update()
+
     import truststore
     truststore.inject_into_ssl()
 
@@ -186,7 +194,7 @@ if __name__ == "__main__":
             client.print(_("status", "terminated"))
             client.gui.status.update(_("gui", "status", "terminated"))
             # notify the user about the closure
-            client.gui.grab_attention(sound=True)
+            client.gui.grab_attention(sound=True, preserve_tray=True)
         await client.gui.wait_until_closed()
         # save the application state
         # NOTE: we have to do it after wait_until_closed,

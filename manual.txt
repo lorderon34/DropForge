@@ -22,6 +22,13 @@ Available command line arguments:
 
 Note: Additional settings are available within the application GUI.
 
+Windows portable build:
+  Update: Settings > Preferences > Updates > Check for updates.
+  Close button: Settings > Preferences > When I close the window.
+  To upgrade from a version without the updater, exit DropForge, unzip the new
+  package and replace only DropForge.exe in the existing installation folder.
+  Keep your other files in place to preserve preferences and your Twitch session.
+
 Exit codes:
 
 • 0: Application exited successfully
