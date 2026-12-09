@@ -35,6 +35,7 @@ if sys.platform == "win32":
 if sys.platform == "darwin":
     import AppKit
 
+import youtube_account
 from translate import _
 from cache import ImageCache
 from campaign_agenda import (
@@ -145,6 +146,11 @@ class PlaceholderEntry(ttk.Entry):
             super().config(foreground=self._text_color, show=self._show)
             if self._prefill:
                 super().insert("end", self._prefill)
+
+    def set_placeholder_color(self, color: str) -> None:
+        self._ph_color = color
+        if self._ph:
+            super().configure(foreground=color)
 
     def _focus_in(self, event: tk.Event[PlaceholderEntry]) -> None:
         self._remove_placeholder()
@@ -2985,6 +2991,198 @@ class SettingsPanel:
         if login is not None:
             login.build_settings_view(content)
 
+        youtube = self._card(page, "YouTube")
+        youtube.grid(column=0, row=1, sticky="ew", pady=(8, 0))
+        self._youtube_task = None
+        self._youtube_session = None
+        self._youtube_card = youtube
+        self._youtube_client_file = youtube_account.configured_client_file()
+        self._youtube_unsaved_file = False
+
+        intro_label = ttk.Label(
+            youtube, text=self._yt("browser_intro"), wraplength=540,
+            style="SettingsMuted.TLabel",
+        )
+        intro_label.grid(row=1, column=0, sticky="ew", pady=(6, 2))
+        actions = ttk.Frame(youtube, style="SettingsBody.TFrame")
+        actions.grid(row=2, column=0, sticky="w", pady=5)
+        self._youtube_browser_button = ttk.Button(
+            actions, text=self._yt("open_browser"), style="SettingsAccent.TButton",
+            command=partial(webopen, "https://www.youtube.com/"),
+        )
+        self._youtube_browser_button.grid(row=0, column=0, padx=(0, 6))
+        self._youtube_partner_button = ttk.Button(
+            actions, text=self._yt("partners"),
+            command=partial(webopen, "https://www.youtube.com/account_sharing"),
+        )
+        self._youtube_partner_button.grid(row=0, column=1)
+        rewards_label = ttk.Label(
+            youtube, text=self._yt("browser_rewards"), wraplength=540,
+            style="SettingsMuted.TLabel",
+        )
+        rewards_label.grid(row=3, column=0, sticky="ew", pady=(0, 8))
+        self._youtube_advanced_toggle = ttk.Button(
+            youtube, text=self._yt("advanced_open"), style="SettingsSmall.TButton",
+            command=self._toggle_youtube_advanced,
+        )
+        self._youtube_advanced_toggle.grid(row=4, column=0, sticky="w")
+        self._youtube_advanced = details = ttk.Frame(youtube, style="SettingsBody.TFrame")
+        details.columnconfigure(0, weight=1)
+        self._youtube_status = StringVar(details, self._youtube_text(self._youtube_idle()))
+        status_label = ttk.Label(
+            details, textvariable=self._youtube_status, wraplength=540,
+            style="SettingsMuted.TLabel",
+        )
+        status_label.grid(row=0, column=0, sticky="ew", pady=(6, 4))
+
+        def update_wrap(event):
+            width = max(200, min(540, event.width - 24))
+            for label in (intro_label, rewards_label, status_label):
+                label.configure(wraplength=width)
+
+        youtube.bind("<Configure>", update_wrap, add="+")
+        controls = ttk.Frame(details, style="SettingsBody.TFrame")
+        controls.grid(row=1, column=0, sticky="w")
+        self._youtube_button = ttk.Button(controls, text=self._yt("connect"),
+                                         command=self._toggle_youtube)
+        self._youtube_button.grid(row=0, column=0)
+        self._youtube_change = ttk.Button(
+            controls, text=self._yt("change_file"), command=self._pick_youtube_client,
+        )
+        self._youtube_change.grid(row=0, column=1, padx=(6, 0))
+        if self._youtube_client_file is None:
+            self._youtube_change.grid_remove()
+        ttk.Button(controls, text=self._yt("help"),
+                   command=self._show_youtube_setup_help).grid(
+            row=0, column=2, padx=(6, 0))
+        if self._youtube_client_file is not None:
+            self._toggle_youtube_advanced()
+        youtube.bind("<Destroy>", lambda _event: self._stop_youtube())
+
+    def _toggle_youtube_advanced(self):
+        if self._youtube_advanced.winfo_manager():
+            self._youtube_advanced.grid_remove()
+            label = "advanced_open"
+        else:
+            self._youtube_advanced.grid(row=5, column=0, sticky="ew")
+            label = "advanced_close"
+        self._youtube_advanced_toggle.configure(text=self._yt(label))
+
+    @staticmethod
+    def _yt(key):
+        return _("gui", "settings", "youtube", key)
+
+    def _stop_youtube(self):
+        if self._youtube_task is not None:
+            self._youtube_task.cancel()
+            self._youtube_task = None
+        self._youtube_session = None
+
+    def _youtube_idle(self):
+        return "idle" if self._youtube_client_file is not None else "first_use"
+
+    def _youtube_text(self, key, **kwargs):
+        message = self._yt(key).format(**kwargs)
+        if self._youtube_unsaved_file:
+            message += " " + self._yt("not_saved")
+        return message
+
+    def _youtube_ready(self, status):
+        self._youtube_status.set(self._youtube_text(status))
+        self._youtube_button.configure(text=self._yt("connect"))
+        self._youtube_change.state(["!disabled"])
+        if self._youtube_client_file is None:
+            self._youtube_change.grid_remove()
+        else:
+            self._youtube_change.grid()
+
+    def _show_youtube_setup_help(self):
+        window = tk.Toplevel(self._youtube_card.winfo_toplevel())
+        window.title(self._yt("help"))
+        window.transient(self._youtube_card.winfo_toplevel())
+        window.resizable(False, False)
+        window.bind("<Escape>", lambda _event: window.destroy())
+        frame = ttk.Frame(window, padding=16)
+        frame.pack(fill="both", expand=True)
+        for row, key in enumerate(("help_step_one", "help_step_two", "help_step_three")):
+            ttk.Label(frame, text=self._yt(key), wraplength=400, justify="left").grid(
+                row=row, column=0, sticky="w", pady=(0, 8),
+            )
+        controls = ttk.Frame(frame)
+        controls.grid(row=3, column=0, sticky="w")
+        ttk.Button(controls, text=self._yt("cloud"), command=partial(
+            webopen, "https://console.cloud.google.com/apis/library/youtube.googleapis.com",
+        )).grid(row=0, column=0, padx=(0, 6))
+        ttk.Button(controls, text=self._yt("official_guide"), command=partial(
+            webopen, youtube_account.SETUP_GUIDE,
+        )).grid(row=0, column=1, padx=(0, 6))
+        close = ttk.Button(controls, text=self._yt("close_help"), command=window.destroy)
+        close.grid(row=0, column=2)
+        close.focus_set()
+
+    def _pick_youtube_client(self):
+        if self._youtube_task is not None:
+            return
+        downloads = Path.home() / "Downloads"
+        selected = filedialog.askopenfilename(
+            parent=self._youtube_card.winfo_toplevel(), title=self._yt("choose"),
+            initialdir=str(downloads if downloads.is_dir() else Path.home()),
+            filetypes=[(self._yt("google_file"), "*.json")],
+        )
+        if not selected:
+            return
+        path = Path(selected)
+        try:
+            if not path.is_absolute():
+                raise ValueError
+            youtube_account.read_client_file(path)
+        except (youtube_account.LoginError, ValueError):
+            self._youtube_status.set(self._youtube_text("setup"))
+            return
+        self._youtube_client_file = path
+        try:
+            youtube_account.remember_client_file(path)
+            self._youtube_unsaved_file = False
+        except OSError:
+            self._youtube_unsaved_file = True
+        self._youtube_change.grid()
+        self._start_youtube(path)
+
+    def _toggle_youtube(self):
+        if self._youtube_task is not None:
+            self._stop_youtube()
+            self._youtube_ready(self._youtube_idle())
+        elif self._youtube_client_file is None:
+            self._pick_youtube_client()
+        else:
+            self._start_youtube(self._youtube_client_file)
+
+    def _start_youtube(self, client_file):
+        self._youtube_status.set(self._youtube_text("waiting"))
+        self._youtube_button.configure(text=self._yt("cancel"))
+        self._youtube_change.state(["disabled"])
+        self._youtube_task = asyncio.create_task(self._run_youtube(client_file))
+
+    async def _run_youtube(self, client_file):
+        try:
+            session = await youtube_account.connect(client_file)
+            self._youtube_session = session
+            self._youtube_status.set(self._youtube_text("connected", title=session.title))
+            self._youtube_button.configure(text=self._yt("disconnect"))
+            await asyncio.sleep(max(0, session.expires_at - asyncio.get_running_loop().time()))
+            status = "expired"
+        except youtube_account.LoginError as exc:
+            status = exc.args[0]
+        except Exception:
+            status = "failed"
+        if self._youtube_task is asyncio.current_task():
+            self._youtube_session = None
+            self._youtube_task = None
+            if status == "setup":
+                self._youtube_client_file = None
+                self._youtube_unsaved_file = False
+            self._youtube_ready(status)
+
     def _build_games(self, page: ttk.Frame) -> None:
         page.columnconfigure(0, weight=1)
         page.rowconfigure(1, weight=1)
@@ -4106,25 +4304,14 @@ class GUIManager:
 
         # style adjustements
         self._style = style = ttk.Style(root)
-        # theme
-        theme = ''
-        # theme = style.theme_names()[6]
-        # style.theme_use(theme)
         # fix treeview's background color from tags not working (also see '_fixed_map')
         style.map(
             "Treeview",
             foreground=self._fixed_map("foreground"),
             background=self._fixed_map("background"),
         )
-        # Keep checkboxes clean; page navigation now lives in the app rail.
-        if theme != "classic" and sys.platform != "darwin":
-            # remove Checkbutton.focus dotted line from checkbuttons
-            style.configure("TCheckbutton", padding=0)
-            original = style.layout("TCheckbutton")
-            sublayout = original[0][1]["children"]
-            sublayout[1] = sublayout[1][1]["children"][0]
-            del original[0][1]["children"][1]
-            style.layout("TCheckbutton", original)
+        # Preserve the theme's checkbox label and keyboard-focus layout.
+        # The Windows light theme clips the label if its focus container is removed.
         # label style - green, yellow and red text
         style.configure("green.TLabel", foreground="green")
         style.configure("yellow.TLabel", foreground="goldenrod")
@@ -4606,7 +4793,7 @@ class GUIManager:
             header = "#f0ebf6"
             fieldbg = "#ffffff"
             border = "#ddd5e8"
-            muted = "#6d6577"
+            muted = "#51495e"
             accent = "#783fdb"
             accent_hover = "#6530bd"
             card = "#ffffff"
@@ -4736,9 +4923,13 @@ class GUIManager:
         )
         s.map("SettingsAccent.TButton", background=[("active", header)])
         s.configure(
-            "Settings.TCheckbutton", background=surface, focuscolor=surface, padding=(0, 3)
+            "Settings.TCheckbutton", background=surface, foreground=fg,
+            focuscolor=accent, padding=(0, 3),
         )
-        s.map("Settings.TCheckbutton", background=[("active", surface), ("pressed", surface)])
+        s.map(
+            "Settings.TCheckbutton", background=[("active", surface), ("pressed", surface)],
+            foreground=[("disabled", muted), ("!disabled", fg)],
+        )
         s.configure("SettingsGame.Treeview", rowheight=36)
         s.configure("Brand.TLabel", background=sidebar, foreground=fg, font=self._fonts["brand"])
         s.configure("BrandIcon.TLabel", background=sidebar)
@@ -4986,6 +5177,7 @@ class GUIManager:
         # Console text
         self.output.configure_theme(bg=surface, fg=fg, sel_bg=sel_bg, sel_fg=sel_fg)
         self.channels.configure_theme(watching_bg=watching_bg, watching_fg=watching_fg)
+        self.settings._proxy.set_placeholder_color(muted)
         # Listboxes
         self.settings._priority_list.configure_theme(
             bg=surface, fg=fg, sel_bg=sel_bg, sel_fg=sel_fg

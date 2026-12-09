@@ -3,6 +3,7 @@ import tempfile
 import unittest
 from copy import deepcopy
 from functools import partial
+import sys
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
@@ -23,7 +24,6 @@ class SettingsUITest(unittest.TestCase):
         _.set_language("Português")
         self.addCleanup(_.set_language, previous_language)
         self.data = SimpleNamespace(**deepcopy(default_settings), tray=False, alter=Mock())
-        self.data.dark_mode = True
         self.twitch = SimpleNamespace(
             settings=self.data, inventory=[], change_state=Mock(),
         )
@@ -69,6 +69,52 @@ class SettingsUITest(unittest.TestCase):
         self.panel._advanced_button.invoke()
         self.root.update()
         self.assertFalse(self.panel._advanced_options.winfo_ismapped())
+
+    def test_preference_checkboxes_render_labels_and_contrast_in_both_themes(self):
+        self.assertTrue(self.data.dark_mode)
+        self.panel._show_section("preferences")
+        self.panel._toggle_advanced()
+        self.panel._proxy.clear()
+        style = self.gui._style
+
+        def checkboxes(widget):
+            for child in widget.winfo_children():
+                if isinstance(child, ttk.Checkbutton):
+                    yield child
+                yield from checkboxes(child)
+
+        def luminance(color):
+            channels = [channel / 65535 for channel in self.root.winfo_rgb(color)]
+            linear = [c / 12.92 if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4 for c in channels]
+            return sum(weight * value for weight, value in zip((0.2126, 0.7152, 0.0722), linear))
+
+        def contrast(foreground, background):
+            dim, bright = sorted((luminance(foreground), luminance(background)))
+            return (bright + 0.05) / (dim + 0.05)
+
+        # Start dark, switch to the native light layout, and switch back.
+        for dark in (True, False, True):
+            self.gui.apply_theme(dark)
+            self.root.update()
+            boxes = list(checkboxes(self.panel._sections["preferences"]))
+            self.assertGreaterEqual(len(boxes), 4)
+            for button in boxes:
+                with self.subTest(dark=dark, check=button.cget("text")):
+                    self.assertTrue(button.winfo_viewable())
+                    self.assertTrue(button.cget("text"))
+                    # On Windows, test the actual Tk element hitbox, not just the text property.
+                    if sys.platform == "win32":
+                        y = button.winfo_height() // 2
+                        self.assertTrue(any("label" in button.identify(x, y).lower()
+                                            for x in range(button.winfo_width())))
+                    for state in ((), ("active",), ("selected", "focus")):
+                        foreground = style.lookup(button.cget("style"), "foreground", state)
+                        background = style.lookup(button.cget("style"), "background", state)
+                        self.assertGreaterEqual(contrast(foreground, background), 4.5)
+
+            placeholder = self.panel._proxy.cget("foreground")
+            field_background = style.lookup("TEntry", "fieldbackground")
+            self.assertGreaterEqual(contrast(placeholder, field_background), 4.5)
 
     def test_picker_searches_accents_and_moves_games_to_the_requested_list(self):
         games = {Game({"id": 2, "name": "Ação Galáctica"}), Game({"id": 3, "name": "Aurora"})}

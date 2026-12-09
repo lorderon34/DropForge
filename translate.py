@@ -384,7 +384,42 @@ class GUISettingsListActions(TypedDict):
     remove: str
 
 
+class GUIYouTube(TypedDict):
+    browser_intro: str
+    browser_rewards: str
+    open_browser: str
+    advanced_open: str
+    advanced_close: str
+    help_step_one: str
+    help_step_two: str
+    help_step_three: str
+    cloud: str
+    official_guide: str
+    close_help: str
+    first_use: str
+    change_file: str
+    choose: str
+    google_file: str
+    help: str
+    not_saved: str
+    connect: str
+    disconnect: str
+    cancel: str
+    idle: str
+    waiting: str
+    connected: str
+    expired: str
+    setup: str
+    browser: str
+    timeout: str
+    denied: str
+    no_channel: str
+    failed: str
+    partners: str
+
+
 class GUISettings(TypedDict):
+    youtube: GUIYouTube
     description: str
     sections: GUISettingsSections
     catalog: GUISettingsCatalog
@@ -738,9 +773,42 @@ default_translation: Translation = {
             "minutes_progress": "{minutes} minutes",
         },
         "settings": {
-            "description": "Connect your Twitch account, organize games, and adjust preferences.",
+            "description": "Connect your accounts, organize games, and adjust preferences.",
+            "youtube": {
+                "browser_intro": "Watch on YouTube with the Google account already signed in to your browser. No OAuth setup is needed to watch.",
+                "browser_rewards": "For rewards, link your game account and watch an eligible stream. The Twitch session stays independent.",
+                "open_browser": "Open YouTube",
+                "advanced_open": "Show in-app sign-in (optional)",
+                "advanced_close": "Hide in-app sign-in",
+                "help_step_one": "1. Open Google Cloud, select your project, and enable YouTube Data API v3.",
+                "help_step_two": "2. Configure the consent screen. If the app is in testing mode, add your Google account as a test user.",
+                "help_step_three": "3. Create a Desktop app OAuth client, download its JSON, then select it in DropForge. Keep the file private.",
+                "cloud": "Open Google Cloud",
+                "official_guide": "Google guide",
+                "close_help": "Close",
+                "first_use": "On your first connection, select the Google OAuth file once. You'll only enter your password on Google's site.",
+                "change_file": "Change Google file",
+                "choose": "Select the OAuth file downloaded from Google Cloud",
+                "google_file": "Google credential file (JSON)",
+                "help": "How do I get the file?",
+                "not_saved": "The file location couldn't be saved. Select it again the next time you open DropForge.",
+                "connect": "Connect YouTube",
+                "disconnect": "Disconnect YouTube",
+                "cancel": "Cancel",
+                "idle": "YouTube is disconnected.",
+                "waiting": "Finish signing in through Google in your browser.",
+                "connected": "Connected channel: {title}",
+                "expired": "YouTube session expired. Connect again to continue.",
+                "setup": "Select a valid Desktop app OAuth JSON file from Google Cloud.",
+                "browser": "Could not open the browser. Check your default browser and retry.",
+                "timeout": "Sign-in timed out. Please try again.",
+                "denied": "Google sign-in was declined or interrupted.",
+                "no_channel": "This account has no YouTube channel. Try another account.",
+                "failed": "Could not verify the channel. Check the connection and YouTube Data API access.",
+                "partners": "Link a game account"
+            },
             "sections": {
-                "account": "Twitch account",
+                "account": "Accounts",
                 "games": "Games",
                 "preferences": "Preferences",
                 "twitch": "Twitch session",

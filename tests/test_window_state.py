@@ -36,6 +36,13 @@ class ParseWindowGeometryTests(unittest.TestCase):
         self.assertTrue(loaded["dark_mode"])
         self.assertIsNone(loaded["window_geometry"])
 
+    def test_dark_theme_is_default_and_explicit_light_theme_is_preserved(self):
+        with TemporaryDirectory() as directory:
+            path = Path(directory, "settings.json")
+            self.assertTrue(json_load(path, dict(default_settings))["dark_mode"])
+            path.write_text('{"dark_mode": false}', encoding="utf8")
+            self.assertFalse(json_load(path, dict(default_settings))["dark_mode"])
+
     def test_saved_geometry_survives_settings_merge(self):
         geometry = {"width": 1320, "height": 800, "x": -1600, "y": 100}
         with TemporaryDirectory() as directory:

@@ -21,6 +21,9 @@ drop-history.json
 drop-history.json.new
 game-profiles.json
 game-profiles.json.new
+youtube-account.json
+client_secret_*.json
+/.youtube-account-*.tmp
 /lang/English.json
 # AppImage
 /AppDir

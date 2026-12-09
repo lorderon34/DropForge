@@ -63,6 +63,18 @@ Follow the complete first-time setup guide, including browser sign-in, game acco
 > [!NOTE]  
 > The source code requires Python 3.10 or higher to run.
 
+### Watch YouTube alongside Twitch
+
+Open **Settings → Accounts → YouTube → Open YouTube** to use your normal browser session. No OAuth client is needed for this path. Use **Link a game account** if a reward campaign asks you to link a participating game account.
+
+**Optional in-app channel status:** expand **Show in-app sign-in (optional)**, then choose **Connect YouTube**. On the first connection, select the desktop OAuth client JSON you downloaded from Google Cloud. DropForge validates it and then opens Google in your default browser. On later connections, just click **Connect YouTube**. Use **Change Google file** if you move the file or switch client projects. No terminal is needed.
+
+If you do not have the file yet, click **How do I get the file?** for [Google's setup guide](https://developers.google.com/identity/protocols/oauth2/native-app). Enable **YouTube Data API v3** in your project, configure consent and your test user if required, and download a **Desktop app** OAuth client JSON. Keep the file private and do not commit or share it.
+
+**Desconectar YouTube** encerra a sessão local sem afetar a Twitch. O DropForge salva somente o caminho do arquivo escolhido; não copia a credencial, e não grava senhas nem tokens do YouTube. Para revogar a autorização, use [Conexões da Conta Google](https://myaccount.google.com/connections).
+
+YouTube rewards still require an eligible stream watched on YouTube and the game-account link specified by the campaign. DropForge does not simulate viewing or read or claim YouTube rewards. See [YouTube's reward eligibility guide](https://support.google.com/youtube/answer/9024948).
+
 ### Notes about the Windows build:
 
 - DropForge is packaged as a portable Windows executable with PyInstaller. The release includes a SHA-256 checksum for the Windows ZIP.
