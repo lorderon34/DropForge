@@ -34,6 +34,7 @@ class DashboardLayoutTests(unittest.TestCase):
             self.gui = GUIManager(twitch)
         self.addCleanup(self.gui.close_window)
         self.gui._root.minsize(1080, 720)
+        self.gui.tabs.select_tab(5)
 
     def assert_widget_visible(self, widget, container):
         self.assertTrue(widget.winfo_ismapped(), str(widget))

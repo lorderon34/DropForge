@@ -116,6 +116,23 @@ class SettingsUITest(unittest.TestCase):
             field_background = style.lookup("TEntry", "fieldbackground")
             self.assertGreaterEqual(contrast(placeholder, field_background), 4.5)
 
+    def test_find_keeps_settings_open_and_focuses_existing_game_search(self):
+        self.panel._game_query.set("Aurora")
+        for section in ("account", "preferences", "games"):
+            with self.subTest(section=section):
+                self.panel._show_section(section)
+                self.root.update()
+                self.root.focus_force()
+                self.root.update()
+                focused = self.root.focus_get()
+                focused.event_generate(f"<{self.gui.tabs.SHORTCUT_MODIFIER}-KeyPress-f>")
+                self.root.update()
+                self.assertEqual(self.gui.tabs.current_tab(), 2)
+                self.assertEqual(self.panel._active_section, "games")
+                self.assertIs(self.root.focus_get(), self.panel._game_search)
+                self.assertTrue(self.panel._game_search.selection_present())
+                self.assertEqual(self.panel._game_query.get(), "Aurora")
+
     def test_picker_searches_accents_and_moves_games_to_the_requested_list(self):
         games = {Game({"id": 2, "name": "Ação Galáctica"}), Game({"id": 3, "name": "Aurora"})}
         self.panel.set_games(games)

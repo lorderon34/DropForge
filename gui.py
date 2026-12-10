@@ -22,6 +22,7 @@ from datetime import datetime, timedelta, timezone
 from unicodedata import combining, normalize
 from tkinter import Tk, ttk, StringVar, DoubleVar, IntVar, filedialog, messagebox, simpledialog
 from typing import Any, Union, Tuple, TypedDict, NoReturn, Generic, TYPE_CHECKING
+from typing_extensions import NotRequired
 
 import pystray
 from yarl import URL
@@ -38,6 +39,9 @@ if sys.platform == "darwin":
     import AppKit
 
 import dropforge_update
+from dropforge_overview import Overview, overview_text
+from dropforge_design import DAY, NIGHT, configure_suite, navigation_icon, suite_locale
+from dropforge_local_views import MonitorHeader, ProjectsView
 from account_profiles import AccountProfilesError, get_account_profiles
 import youtube_account
 from version import __version__
@@ -474,7 +478,7 @@ class StatusBar:
     def __init__(self, manager: GUIManager, master: ttk.Widget):
         self._manager = manager
         self._text = ""
-        frame = ttk.Frame(master, style="Topbar.TFrame", padding=(16, 12))
+        self.frame = frame = ttk.Frame(master, style="Topbar.TFrame", padding=(10, 5))
         frame.grid(column=0, row=0, columnspan=3, sticky="ew", pady=(0, 12))
         frame.columnconfigure(1, weight=1)
         ttk.Label(frame, text=_("gui", "status", "name").upper(), style="Overline.TLabel").grid(
@@ -598,6 +602,11 @@ class MiniHUD:
         CampaignProgress._name_label(details, self._campaign, "HUDGame.TLabel").grid(
             row=2, column=0, columnspan=2, sticky="ew", pady=(2, 5)
         )
+        self._cover_image = None
+        self._cover_key = None
+        self._cover = ttk.Label(details, style="HUDGame.TLabel")
+        self._cover.grid(row=1, column=2, rowspan=3, sticky="e", padx=(9,0))
+        self._cover.grid_remove()
         ttk.Progressbar(
             details,
             mode="determinate",
@@ -680,6 +689,22 @@ class MiniHUD:
         self._status.set(text.strip() or _("gui", "hud", "waiting"))
 
     def update_drop(self, drop: TimedDrop | None) -> None:
+        artwork = getattr(self._manager,"inventory_art",None)
+        art = artwork(drop.campaign) if drop is not None and artwork is not None else None
+        if self._cover_key is not art:
+            self._cover_key = art
+            self._cover_image = None
+            if art is None:
+                self._cover.grid_remove()
+                self._cover.configure(image="")
+            else:
+                from math import ceil
+                factor=max(1,ceil(max(art.width(),art.height())/42))
+                self._cover_image=tk.PhotoImage(master=self.window)
+                self._cover_image.tk.call(str(self._cover_image),"copy",str(art),"-subsample",factor,factor)
+                self._cover.configure(image=self._cover_image)
+                self._cover.grid()
+            self._resize()
         self._has_drop = drop is not None
         self._live.configure(style="HUDLive.TLabel" if self._has_drop else "HUDIdle.TLabel")
         if drop is None:
@@ -913,28 +938,14 @@ class WebsocketStatus:
         frame.grid(column=1, row=2, sticky="nsew", padx=(6, 8), pady=(8, 10))
         self._status_var = StringVar(frame)
         self._topics_var = StringVar(frame)
-        ttk.Label(
-            frame,
-            text='\n'.join(
-                _("gui", "websocket", "websocket").format(id=i)
-                for i in range(1, MAX_WEBSOCKETS + 1)
-            ),
-            style="MS.TLabel",
-        ).grid(column=0, row=0)
-        ttk.Label(
-            frame,
-            textvariable=self._status_var,
-            width=16,
-            justify="left",
-            style="MS.TLabel",
-        ).grid(column=1, row=0)
-        ttk.Label(
-            frame,
-            textvariable=self._topics_var,
-            width=(DIGITS * 2 + 1),
-            justify="right",
-            style="MS.TLabel",
-        ).grid(column=2, row=0)
+        frame.columnconfigure(0,weight=1)
+        frame.rowconfigure(0,weight=1)
+        self._table = tk.Text(frame, width=37, height=3, wrap="none", state="disabled",
+                              borderwidth=0, highlightthickness=0, padx=6, pady=4, takefocus=True)
+        self._table.grid(row=0,column=0,sticky="nsew")
+        scroll=ttk.Scrollbar(frame,orient="vertical",command=self._table.yview)
+        scroll.grid(row=0,column=1,sticky="ns")
+        self._table.configure(yscrollcommand=scroll.set)
         self._items: dict[int, _WSEntry | None] = {i: None for i in range(MAX_WEBSOCKETS)}
         self._update()
 
@@ -969,6 +980,19 @@ class WebsocketStatus:
                 topic_lines.append(f"{item['topics']:>{DIGITS}}/{WS_TOPICS_LIMIT}")
         self._status_var.set('\n'.join(status_lines))
         self._topics_var.set('\n'.join(topic_lines))
+        table=self._table
+        scroll_position=table.yview()[0]
+        table.configure(state="normal")
+        table.delete("1.0","end")
+        table.insert("1.0","\n".join(
+            f"{_('gui', 'websocket', 'websocket').format(id=i+1):<15} "
+            f"{status_lines[i]:<15} {topic_lines[i]}" for i in range(MAX_WEBSOCKETS)))
+        table.configure(state="disabled")
+        table.yview_moveto(scroll_position)
+
+    def configure_theme(self, *, bg, fg, selected, font):
+        self._table.configure(background=bg, foreground=fg, selectbackground=selected, font=font)
+
 
 
 @dataclass
@@ -1122,6 +1146,9 @@ class LoginForm:
         self._account_connected = user_id is not None
         self._settings_status.set(status)
         self._sync_login_views()
+        tabs = getattr(self._manager, 'tabs', None)
+        if hasattr(tabs, 'show_connection'):
+            tabs.show_connection(self._account_connected)
 
 
 class _BaseVars(TypedDict):
@@ -1375,7 +1402,7 @@ class ConsoleOutput:
         self._text = tk.Text(
             frame,
             width=52,
-            height=8,
+            height=5,
             wrap="none",
             state="disabled",
             exportselection=False,
@@ -1453,6 +1480,8 @@ class ChannelList:
         scroll = ttk.Scrollbar(frame, orient="vertical")
         self._table = table = ttk.Treeview(
             frame,
+            # Keep the log visible even in the minimum supported window.
+            height=5,
             # columns definition is updated by _add_column
             yscrollcommand=scroll.set,
         )
@@ -1959,6 +1988,9 @@ class Notebook:
         self._nav_labels: list[str] = []
         self._view_callbacks: list[abc.Callable[[tk.Event], Any]] = []
         self._search_actions: dict[int, abc.Callable[[], None]] = {}
+        self._search_default: int | None = None
+        self._suite_links = []
+        self._suite_icons = {}
         manager._root.bind(f"<{self.SHORTCUT_MODIFIER}-Key-f>", self._find)
 
         shell = ttk.Frame(master, style="AppShell.TFrame")
@@ -1970,7 +2002,7 @@ class Notebook:
 
         self.sidebar = ttk.Frame(shell, style="Sidebar.TFrame", padding=(14, 18))
         self.sidebar.grid(column=0, row=0, sticky="ns")
-        self.sidebar.configure(width=224)
+        self.sidebar.configure(width=210)
         self.sidebar.grid_propagate(False)
         self.sidebar.columnconfigure(0, weight=1)
         self.sidebar.rowconfigure(3, weight=1)
@@ -1986,7 +2018,7 @@ class Notebook:
         ttk.Label(brand, text=APP_NAME, style="Brand.TLabel").grid(
             column=1, row=0, sticky="sw"
         )
-        ttk.Label(brand, text="TWITCH DROPS", style="BrandCaption.TLabel").grid(
+        ttk.Label(brand, text=__version__, style="BrandCaption.TLabel").grid(
             column=1, row=1, sticky="nw", pady=(2, 0)
         )
 
@@ -2048,7 +2080,7 @@ class Notebook:
         if self._search_actions:
             index = self._current
             if index not in self._search_actions:
-                index = next(iter(self._search_actions))
+                index = self._search_default if self._search_default is not None else next(iter(self._search_actions))
                 self.select_tab(index)
             self._search_actions[index]()
         return "break"
@@ -2064,12 +2096,56 @@ class Notebook:
         self._pages[index].grid()
         self._pages[index].tkraise()
         self._current = index
+        self.sync_navigation()
         for button_index, button in enumerate(self._nav_buttons):
             button.configure(style="NavActive.TButton" if button_index == index else "Nav.TButton")
         self._manager._root.focus_set()
         event = tk.Event()
         for callback in tuple(self._view_callbacks):
             callback(event)
+
+    def install_suite_links(self, routes, *, search_default):
+        # Page indices used by existing shortcuts/dialogs remain unchanged.
+        for button in self._nav_buttons:
+            button.grid_remove()
+        self._search_default = search_default
+        for row, (key, label, index, section, command) in enumerate(routes):
+            button = ttk.Button(self._nav_host, text=label, command=command, compound="left",
+                                style="SuiteNav.TButton")
+            button.grid(row=row, column=0, sticky="ew", pady=(0, 2))
+            self._suite_links.append((key, index, section, button))
+        self._make_suite_icons(NIGHT)
+        self._connection = ttk.Label(self.sidebar, style="SuiteNavText.TLabel")
+        self._connection.grid(row=6, column=0, sticky="w", pady=(9, 0))
+        self.sync_navigation()
+
+    def _make_suite_icons(self, palette):
+        icons = {}
+        for key, _index, _section, _button in self._suite_links:
+            icons[key] = (
+                navigation_icon(self._nav_host, key, palette["muted"]),
+                navigation_icon(self._nav_host, key, "#FFFFFF"),
+            )
+        # Keep the previous photos alive until every widget points at a new one.
+        prior = self._suite_icons
+        self._suite_icons = icons
+        self.sync_navigation()
+
+    def sync_navigation(self):
+        if not self._suite_links:
+            return
+        active_section = getattr(getattr(self._manager, "settings", None), "_active_section", None)
+        for key, index, section, button in self._suite_links:
+            is_selected = self._current in index and (section is None or section==active_section)
+            button.configure(style="SuiteNavActive.TButton" if is_selected else "SuiteNav.TButton",
+                             image=self._suite_icons[key][int(is_selected)])
+
+    def show_connection(self, connected):
+        label = getattr(self, "_connection", None)
+        if label is not None:
+            label.configure(text=suite_locale("●  Twitch conectada", "●  Twitch connected") if connected
+                            else suite_locale("○  Twitch desconectada", "○  Twitch disconnected"),
+                            style="SuiteNavGood.TLabel" if connected else "SuiteNavText.TLabel")
 
     def current_tab(self) -> int:
         return self._current
@@ -2082,6 +2158,7 @@ class CampaignDisplay(TypedDict):
     frame: ttk.Frame
     status: ttk.Label
     priority_button: ttk.Button
+    art: NotRequired[PhotoImage]
 
 
 class CampaignAgendaDialog:
@@ -2474,9 +2551,17 @@ class InventoryOverview:
         self._canvas.create_window(0, 0, anchor="nw", window=self._main_frame)
         self._campaigns: dict[DropsCampaign, CampaignDisplay] = {}
         self._drops: dict[str, ttk.Label] = {}
+        self._reward_art: dict[str, PhotoImage] = {}
         self._deadline_candidates: list[DeadlineCandidate] = []
         self._update_deadline_radar()
         self._radar_timer = master.after(60_000, self._refresh_deadline_radar_clock)
+        master.bind("<Destroy>",lambda event: self._stop_radar_timer(master)
+                    if event.widget is master else None,add="+")
+
+    def _stop_radar_timer(self, master):
+        if self._radar_timer is not None:
+            master.after_cancel(self._radar_timer)
+            self._radar_timer=None
 
     def configure_theme(self, *, bg: str):
         # Canvas background needs manual control
@@ -2874,6 +2959,7 @@ class InventoryOverview:
         ).grid(column=1, row=4, sticky="nw", padx=4)
         # Image
         campaign_image = await self._cache.get(campaign.image_url, size=(108, 144))
+        self._campaigns[campaign]["art"] = campaign_image
         ttk.Label(campaign_frame, image=campaign_image).grid(column=0, row=1, rowspan=4)
         # Drops separator
         ttk.Separator(
@@ -2897,6 +2983,8 @@ class InventoryOverview:
             benefit_images: list[PhotoImage] = await asyncio.gather(
                 *(self._cache.get(benefit.image_url, (80, 80)) for benefit in drop.benefits)
             )
+            if benefit_images:
+                self._reward_art[drop.id] = benefit_images[0]
             for i, benefit, image in zip(range(len(drop.benefits)), drop.benefits, benefit_images):
                 ttk.Label(
                     benefits_frame,
@@ -2914,6 +3002,9 @@ class InventoryOverview:
             self._canvas_update()
         else:
             self._update_deadline_radar()
+        notify = getattr(self._manager, "schedule_catalog_refresh", None)
+        if notify is not None:
+            notify()
 
     def _priority_button_options(self, game_name: str) -> dict[str, str]:
         if game_name in self._settings.priority:
@@ -2936,7 +3027,11 @@ class InventoryOverview:
         for child in self._main_frame.winfo_children():
             child.destroy()
         self._drops.clear()
+        self._reward_art.clear()
         self._campaigns.clear()
+        notify = getattr(self._manager, "schedule_catalog_refresh", None)
+        if notify is not None:
+            notify()
         self._schedule_agenda_refresh()
         self._update_deadline_radar()
         self._update_visible_count()
@@ -3118,6 +3213,22 @@ class SettingsPanel:
                 section.grid(column=0, row=0, sticky="nsew")
             else:
                 section.grid_remove()
+        tabs = getattr(self._manager,"tabs",None)
+        if hasattr(tabs,"sync_navigation"):
+            tabs.sync_navigation()
+
+    def focus_game_search(self) -> None:
+        self._show_section("games")
+        self._game_search.focus_set()
+        self._game_search.selection_range(0, "end")
+        self._game_search.icursor("end")
+        # The Games frame may not be mapped yet on Windows when the shortcut
+        # changes settings sections. Let native layout complete before retrying.
+        self._game_search.after_idle(self._finish_game_search_focus)
+
+    def _finish_game_search_focus(self) -> None:
+        if self._active_section == "games" and self._game_search.winfo_viewable():
+            self._game_search.focus_set()
 
     @staticmethod
     def _card(master: ttk.Widget, title: str) -> ttk.Frame:
@@ -3573,10 +3684,11 @@ class SettingsPanel:
         dialog.title(self._preferred_message("manage"))
         dialog.transient(root)
         dialog.resizable(False, False)
-        inner = ttk.Frame(dialog, padding=14)
+        inner = ttk.Frame(dialog, padding=16, style="SuiteCard.TFrame")
         inner.pack(fill="both", expand=True)
+        ttk.Label(inner, text=suite_locale("Streamers favoritos", "Favorite streamers"), style="SuiteCardTitle.TLabel").pack(anchor="w", pady=(0,7))
         ttk.Label(
-            inner, text=self._preferred_message("order_hint"), wraplength=415, justify="left",
+            inner, text=self._preferred_message("order_hint"), wraplength=415, justify="left", style="SuiteCardText.TLabel",
         ).pack(anchor="w", pady=(0, 8))
         list_panel = ttk.Frame(inner)
         list_panel.pack(fill="both", expand=True)
@@ -3599,7 +3711,7 @@ class SettingsPanel:
         entry.pack(side="left", fill="x", expand=True)
         entry.bind("<Return>", self._save_preferred_from_entry)
         ttk.Button(
-            entry_frame, text=self._preferred_message("save"), command=self._save_preferred_from_entry
+            entry_frame, text=self._preferred_message("save"), command=self._save_preferred_from_entry, style="SuitePrimary.TButton"
         ).pack(side="left", padx=(6, 0))
         actions = ttk.Frame(inner)
         actions.pack(fill="x", pady=(8, 0))
@@ -4603,7 +4715,7 @@ class AchievementJournal:
         ttk.Label(
             header,
             text=_("gui", "history", "title"),
-            style="HistoryTitle.TLabel",
+            style="SuiteTitle.TLabel",
         ).grid(column=0, row=0, sticky="w")
         ttk.Label(
             header,
@@ -4827,7 +4939,7 @@ class GUIManager:
         self._root.withdraw()
         # root.resizable(False, True)
         set_root_icon(root, resource_path("icons/dropforge.ico"))
-        root.title(WINDOW_TITLE)  # window title
+        root.title(f"{WINDOW_TITLE}  •  {__version__}")
         root.bind_all("<KeyPress-Escape>", self.unfocus)  # pressing ESC unfocuses selection
         # Image cache for displaying images
         self._cache = ImageCache(self)
@@ -4850,7 +4962,7 @@ class GUIManager:
         self._fonts: dict[str, Font] = {}
         # end of style changes
 
-        root_frame = ttk.Frame(root, padding=12)
+        root_frame = ttk.Frame(root, padding=0)
         root_frame.grid(column=0, row=0, sticky="nsew")
         root.rowconfigure(0, weight=1)
         root.columnconfigure(0, weight=1)
@@ -4858,13 +4970,20 @@ class GUIManager:
         self.tabs = Notebook(self, root_frame)
         # Tray action stays in the navigation rail, separate from the active page.
         self.tray = TrayIcon(self, self.tabs.tray_slot)
-        # Main tab
-        main_frame = ttk.Frame(self.tabs.page_host, style="Page.TFrame", padding=12)
+        # The original controls stay together in the Activity tab.
+        overview_frame = ttk.Frame(self.tabs.page_host, style="Overview.TFrame", padding=(16, 8))
+        self.tabs.add_tab(overview_frame, name="Início" if _.current == "Português" else "Home")
+        activity_page = ttk.Frame(self.tabs.page_host, style="Suite.TFrame", padding=(16,10))
+        activity_page.columnconfigure(0, weight=1)
+        activity_page.rowconfigure(1, weight=1)
+        monitor_host = ttk.Frame(activity_page, style="Suite.TFrame")
+        monitor_host.grid(row=0, column=0, sticky="ew", pady=(0,8))
+        main_frame = ttk.Frame(activity_page, style="Page.TFrame", padding=0)
+        main_frame.grid(row=1, column=0, sticky="nsew")
         main_frame.columnconfigure(0, weight=1)
         main_frame.columnconfigure(2, weight=4)
         # Keep the connection readout at its requested width. ConsoleOutput's
         # weighted row absorbs changes in height.
-        self.tabs.add_tab(main_frame, name=_("gui", "tabs", "main"))
         self.status = StatusBar(self, main_frame)
         self.websockets = WebsocketStatus(self, main_frame)
         self.login = LoginForm(self, main_frame)
@@ -4880,7 +4999,11 @@ class GUIManager:
         # Settings tab
         settings_frame = ttk.Frame(self.tabs.page_host, style="Page.TFrame", padding=12)
         self.settings = SettingsPanel(self, settings_frame)
-        self.tabs.add_tab(settings_frame, name=_("gui", "tabs", "settings"))
+        self.tabs.add_tab(
+            settings_frame,
+            name=_("gui", "tabs", "settings"),
+            search=self.settings.focus_game_search,
+        )
         # Help tab
         help_frame = ttk.Frame(self.tabs.page_host, style="Page.TFrame", padding=12)
         self.help = HelpTab(self, help_frame)
@@ -4890,6 +5013,13 @@ class GUIManager:
         self.tabs.add_tab(
             history_frame, name=_("gui", "tabs", "history"), search=self.history.focus_search
         )
+        activity_index = len(self.tabs._pages)
+        self.tabs.add_tab(activity_page, name=suite_locale("Monitoramento", "Monitoring"))
+        self.monitor_header = MonitorHeader(self, monitor_host)
+        self.overview = Overview(self, overview_frame, version=__version__,
+                                 open_activity=partial(self.tabs.select_tab, activity_index))
+        self._pending_catalog = None
+        self.install_suite_views()
         # clamp minimum window size (update geometry first)
         root.update_idletasks()
         root.minsize(
@@ -5029,6 +5159,122 @@ class GUIManager:
             await asyncio.sleep(0.05)
 
         self._poll_task = None
+
+    def install_suite_views(self):
+        from dropforge_campaign_views import CampaignsView, RewardsView
+        from dropforge_settings_views import enhance_settings
+        from dropforge_utility_views import AgendaView, DiagnosticsView, HelpView
+
+        self._settings_presentation = enhance_settings(self.settings, hide_section_tabs=True)
+        self._suite_id = {}
+        self._suite_views = {}
+        def add(key, name, view_type):
+            frame = ttk.Frame(self.tabs.page_host, style="Suite.TFrame", padding=(16,10))
+            view = view_type(self, frame)
+            self._suite_id[key] = len(self.tabs._pages)
+            self._suite_views[key] = view
+            self.tabs.add_tab(frame, name=name, search=getattr(view, "focus_search", None))
+            return self._suite_id[key]
+
+        campaigns = add("campaigns", suite_locale("Campanhas", "Campaigns"), CampaignsView)
+        inventory = add("inventory", suite_locale("Inventário", "Inventory"), RewardsView)
+        projects = add("projects", suite_locale("Projetos", "Projects"), ProjectsView)
+        agenda = add("agenda", suite_locale("Agenda", "Schedule"), AgendaView)
+        diagnostics = add("diagnostics", suite_locale("Diagnóstico", "Diagnostics"), DiagnosticsView)
+        help_index = add("help", suite_locale("Ajuda", "Help"), HelpView)
+        routes = [
+            ("home", suite_locale("Início", "Home"), (0,), None, partial(self.tabs.select_tab,0)),
+            ("campaigns", suite_locale("Campanhas", "Campaigns"), (campaigns,), None, self.open_campaigns),
+            ("inventory", suite_locale("Inventário", "Inventory"), (1,inventory), None, self.open_rewards),
+            ("games", suite_locale("Jogos", "Games"), (2,), "games", self.open_games),
+            ("projects", suite_locale("Projetos", "Projects"), (projects,), None, partial(self.tabs.select_tab,projects)),
+            ("monitor", suite_locale("Monitoramento", "Monitoring"), (5,), None, self.open_monitoring),
+            ("account", suite_locale("Conta", "Account"), (2,), "account", self.open_account),
+            ("history", suite_locale("Histórico", "History"), (4,), None, partial(self.tabs.select_tab,4)),
+            ("agenda", suite_locale("Agenda", "Schedule"), (agenda,), None, partial(self.tabs.select_tab,agenda)),
+            ("diagnostics", suite_locale("Diagnóstico", "Diagnostics"), (diagnostics,), None, partial(self.tabs.select_tab,diagnostics)),
+            ("settings", suite_locale("Configurações", "Settings"), (2,), "preferences", self.open_preferences),
+            ("help", suite_locale("Ajuda", "Help"), (3,help_index), None, partial(self.tabs.select_tab,help_index)),
+        ]
+        self.tabs.install_suite_links(routes, search_default=inventory)
+        self.tabs.show_connection(self.login._account_connected)
+        self.tabs.add_view_event(lambda _event:self.refresh_suite_view())
+
+    def refresh_suite_view(self):
+        self._cancel_catalog_refresh()
+        if self.tabs.current_tab() == 0:
+            self.overview._sync()
+            return
+        for key,index in self._suite_id.items():
+            if index == self.tabs.current_tab():
+                refresh = getattr(self._suite_views[key],"refresh",None)
+                if refresh is not None:
+                    refresh()
+                break
+
+    def schedule_catalog_refresh(self):
+        if hasattr(self,"_suite_id") and self._pending_catalog is None:
+            self._pending_catalog = self._root.after_idle(self._run_scheduled_refresh)
+
+    def _run_scheduled_refresh(self):
+        self._pending_catalog = None
+        self.refresh_suite_view()
+
+    def _cancel_catalog_refresh(self):
+        if self._pending_catalog is not None:
+            self._root.after_cancel(self._pending_catalog)
+            self._pending_catalog = None
+
+    def inventory_art(self, campaign, drop=None):
+        if drop is not None:
+            return self.inv._reward_art.get(getattr(drop,"id",None))
+        try:
+            direct = self.inv._campaigns.get(campaign, {}).get("art")
+        except TypeError:
+            direct = None
+        if direct is not None:
+            return direct
+        key = getattr(campaign,"id",None)
+        if not key:
+            return None
+        # Inventory refresh may reconstruct an object with the same campaign id.
+        for loaded,display in self.inv._campaigns.items():
+            if getattr(loaded,"id",None)==key:
+                return display.get("art")
+        return None
+
+    def open_campaigns(self):
+        self.tabs.select_tab(self._suite_id["campaigns"])
+
+    def open_campaign_details(self, campaign):
+        self.open_campaigns()
+        self._suite_views["campaigns"].show_details(campaign)
+
+    def open_rewards(self):
+        self.tabs.select_tab(self._suite_id["inventory"])
+
+    def open_legacy_inventory(self):
+        self.tabs.select_tab(1)
+
+    def open_legacy_help(self):
+        self.tabs.select_tab(3)
+
+    def open_monitoring(self):
+        self.tabs.select_tab(5)
+
+    def _open_settings_section(self, section):
+        self.tabs.select_tab(2)
+        self.settings._show_section(section)
+        self.tabs.sync_navigation()
+
+    def open_games(self):
+        self._open_settings_section("games")
+
+    def open_account(self):
+        self._open_settings_section("account")
+
+    def open_preferences(self):
+        self._open_settings_section("preferences")
 
     def _monitor_rectangles(self) -> list[tuple[int, int, int, int]]:
         if sys.platform == "win32":
@@ -5213,24 +5459,26 @@ class GUIManager:
             elif behavior == "quit":
                 self.close()
 
-        frame = ttk.Frame(window, padding=16)
+        frame = ttk.Frame(window, padding=(20,16), style="SuiteCard.TFrame")
+        ttk.Label(frame, text=suite_locale("Encerrar o DropForge?", "Close DropForge?"),
+                  style="SuiteCardTitle.TLabel").pack(anchor="w", pady=(0,8))
         frame.pack(fill="both", expand=True)
         message = "message_no_tray" if sys.platform == "darwin" else "message"
-        ttk.Label(frame, text=text(message), wraplength=410, justify="left").pack(
+        ttk.Label(frame, text=text(message), wraplength=410, justify="left", style="SuiteCardText.TLabel").pack(
             anchor="w", pady=(0, 12)
         )
         ttk.Checkbutton(
             frame, text=text("remember"), variable=remember, style="Settings.TCheckbutton",
         ).pack(anchor="w", pady=(0, 12))
-        buttons = ttk.Frame(frame)
+        buttons = ttk.Frame(frame, style="SuiteCard.TFrame")
         buttons.pack(anchor="e")
         ttk.Button(
-            buttons, text=self._minimize_label(), command=partial(finish, "tray"),
+            buttons, text=self._minimize_label(), command=partial(finish, "tray"), style="Suite.TButton",
         ).pack(side="left", padx=(0, 6))
         ttk.Button(
-            buttons, text=text("quit"), command=partial(finish, "quit"),
+            buttons, text=text("quit"), command=partial(finish, "quit"), style="SuiteDanger.TButton",
         ).pack(side="left", padx=(0, 6))
-        cancel = ttk.Button(buttons, text=text("cancel"), command=finish, default="active")
+        cancel = ttk.Button(buttons, text=text("cancel"), command=finish, default="active", style="Suite.TButton")
         cancel.pack(side="left")
 
         def on_map(event: tk.Event) -> None:
@@ -5264,6 +5512,7 @@ class GUIManager:
         """
         self.tray.stop()
         self.close_hud()
+        self._cancel_catalog_refresh()
         logging.getLogger("TwitchDrops").removeHandler(self._handler)
         self._root.destroy()
 
@@ -5344,11 +5593,13 @@ class GUIManager:
         self.update_hud_drop(drop)
         # inventory overview is updated from within drops themselves via change events
         self.tray.update_title(drop)  # tray
+        self.schedule_catalog_refresh()
 
     def clear_drop(self):
         self.progress.display(None)
         self.update_hud_drop(None)
         self.tray.update_title(None)
+        self.schedule_catalog_refresh()
 
     def print(self, message: str):
         # print to our custom output
@@ -5385,20 +5636,20 @@ class GUIManager:
             # Switch to a configurable ttk theme for better color control
             if sys.platform != "darwin" and self._style.theme_use() != "clam":
                 self._style.theme_use("clam")
-            bg = "#0d0e14"
-            fg = "#f2eff9"
+            bg = "#13141F"
+            fg = "#F5F5FA"
             sel_bg = "#573578"
             sel_fg = "#ffffff"
             link = "#d0a2ff"
-            surface = "#171821"
+            surface = "#1D1F2D"
             header = "#22212c"
             fieldbg = "#12131a"
-            border = "#343240"
-            muted = "#9b98a9"
-            accent = "#b56dff"
+            border = "#323445"
+            muted = "#A1A1B5"
+            accent = "#A855F7"
             accent_hover = "#c68eff"
-            card = "#1b1c25"
-            sidebar = "#11121a"
+            card = "#1D1F2D"
+            sidebar = "#10111B"
             hero = "#261a33"
             hero_border = "#48305d"
             hero_muted = "#c1b4d0"
@@ -5693,13 +5944,14 @@ class GUIManager:
         s.map("Nav.TButton", background=[("active", header)], foreground=[("active", fg)])
         s.configure(
             "NavActive.TButton",
-            background=hero,
-            foreground=accent,
-            bordercolor=hero,
+            background="#4b3378" if dark else "#e8daf7",
+            foreground="#ffffff" if dark else "#39215d",
+            bordercolor="#694696" if dark else hero_border,
             padding=(12, 11),
             anchor="w",
         )
-        s.map("NavActive.TButton", background=[("active", hero)], foreground=[("active", accent)])
+        s.map("NavActive.TButton", background=[("active", "#573788" if dark else hero)],
+              foreground=[("active", "#ffffff" if dark else fg)])
         s.configure(
             "TCheckbutton",
             background=bg,
@@ -5802,6 +6054,7 @@ class GUIManager:
         # Pure Tk widgets
         # Console text
         self.output.configure_theme(bg=surface, fg=fg, sel_bg=sel_bg, sel_fg=sel_fg)
+        self.websockets.configure_theme(bg=fieldbg, fg=fg, selected=sel_bg, font=self._fonts["monospaced"])
         self.channels.configure_theme(watching_bg=watching_bg, watching_fg=watching_fg)
         self.settings._proxy.set_placeholder_color(muted)
         # Listboxes
@@ -5842,10 +6095,16 @@ class GUIManager:
         ):
             self._root.option_add(key, sel_fg)
 
+        palette = configure_suite(s, dark, self)
+        self.tabs._make_suite_icons(palette)
+        self.tabs.show_connection(self.login._account_connected)
+        self.overview.apply_theme(dark)
+        self._settings_presentation.apply_theme(dark)
+
         # Set Windows title bar color to match dark theme
         if dark:
             # Use the application background color in ARGB format.
-            self._set_title_bar_color(0x000D0E14)
+            self._set_title_bar_color(0x001B1110)
         else:
             # Reset to system default title bar color
             self._set_title_bar_color(0xFFFFFFFF)
