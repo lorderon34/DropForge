@@ -235,6 +235,7 @@ class Overview(tk.Canvas):
             subtitle = caption("Confira os motivos em Diagnóstico.", "See Diagnostics for the reasons.")
         if drop:
             subtitle = drop.rewards_text().replace("\n", " · ")
+        minutes_text = f'{drop.real_current_minutes}/{drop.required_minutes} min' if drop else ''
         featured = drop or campaign
         progress = featured.progress if featured else None
         remaining = featured.remaining_minutes if featured else None
@@ -270,6 +271,7 @@ class Overview(tk.Canvas):
             title,
             subtitle,
             heading,
+            minutes_text,
             progress,
             remaining,
             rows,
@@ -396,6 +398,8 @@ class Overview(tk.Canvas):
             15,
             bold=True,
         )
+        if minutes_text:
+            self._text(tx, y + 140, minutes_text, 13, self.muted, width=a - 174)
         duration = lambda n: f"{n // 60:d}h {n % 60:02d}min" if n >= 60 else f"{n} min"
         self._text(
             tx,

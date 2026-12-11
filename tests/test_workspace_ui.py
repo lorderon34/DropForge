@@ -123,6 +123,7 @@ class WorkspaceUITests(TestCase):
         g.overview.refresh()
         self.assertIs(g.overview._featured, campaign)
         drop = SimpleNamespace(campaign=campaign, progress=.5, remaining_minutes=30,
+                               real_current_minutes=30, required_minutes=60,
                                rewards_text=lambda: "Reward")
         g.progress._drop = drop
         for progress, expected in [(.5, "50%"), (.52, "52%")]:

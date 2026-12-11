@@ -59,6 +59,17 @@ class ProgressSyncTests(IsolatedAsyncioTestCase):
         self.assertEqual(t._drops["b"].current_minutes, 4)
         self.assertFalse(t.progress_waiting)
 
+    async def test_inventory_advances_selected_reward_when_current_session_is_empty(self):
+        t = self.twitch
+        await self.poll({"dropCurrentSession": None, "inventory": {
+            "dropCampaignsInProgress": [{"timeBasedDrops": [
+                {"id": "b", "self": {"currentMinutesWatched": 5}},
+                {"id": "a", "self": {"currentMinutesWatched": 0}},
+            ]}]}})
+        self.assertEqual([d.current_minutes for d in t._drops.values()], [1, 5])
+        self.assertFalse(t.progress_waiting)
+        t._drops["b"].display.assert_called_once()
+
     async def test_catalog_service_error_keeps_inventory_and_schedules_retry(self):
         t = self.twitch
         record = {"id": "a", "game": {"name": "Game"}}

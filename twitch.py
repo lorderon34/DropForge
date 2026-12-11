@@ -1169,6 +1169,8 @@ class Twitch:
                         session.get("dropID"), session.get("currentMinutesWatched"), channel
                     )
                     self.progress_waiting = not updated
+                    if not updated or monotonic() - self._last_progress_advance >= 90:
+                        await self._refresh_inventory_minutes(channel)
             if (self.watching_channel.get_with_default(None) is channel
                     and monotonic() - self._last_progress_advance >= 15 * 60):
                 self.progress_waiting = True
@@ -1470,11 +1472,30 @@ class Twitch:
         logger.log(CALL, f"Drop update from websocket: {drop_text}")
         self._record_drop_progress(drop_id, message["data"]["current_progress_min"], watching_channel)
 
+    async def _refresh_inventory_minutes(self, channel: Channel) -> None:
+        revision = self._progress_revision
+        try:
+            response = await self.gql_request(GQL_QUERIES["Inventory"])
+        except (GQLException, RequestException, aiohttp.ContentTypeError):
+            return
+        if revision != self._progress_revision or self.watching_channel.get_with_default(None) is not channel:
+            return
+        user = (response.get("data") or {}).get("currentUser") or {}
+        inventory = user.get("inventory") or {}
+        for campaign in inventory.get("dropCampaignsInProgress") or ():
+            for record in campaign.get("timeBasedDrops") or ():
+                minutes = (record.get("self") or {}).get("currentMinutesWatched")
+                drop = self._drops.get(record.get("id"))
+                if drop is not None and type(minutes) is int and minutes > drop.real_current_minutes:
+                    self._record_drop_progress(record["id"], minutes, channel)
+
     def _record_drop_progress(self, drop_id, minutes, channel: Channel | None) -> bool:
         drop = self._drops.get(drop_id)
         if drop is None or type(minutes) is not int or minutes < 0 or drop.is_claimed:
             return False
         before = drop.real_current_minutes
+        if minutes < before:
+            return False
         drop.update_minutes(minutes)
         if channel is None or not drop.can_earn(channel):
             return False
