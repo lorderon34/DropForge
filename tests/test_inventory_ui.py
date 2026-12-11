@@ -117,6 +117,22 @@ class InventorySearchUiTests(unittest.TestCase):
         self.root.destroy()
         _.set_language(self.previous_language)
 
+    def test_hidden_catalog_opens_and_reveals_requested_campaign(self):
+        async def run():
+            tabs = self.manager.tabs
+            tabs.current_tab = Mock(return_value=0)
+            first, second = FakeCampaign("One"), FakeCampaign("Two")
+            self.inventory.set_catalog([first, second])
+            self.assertIsNone(self.inventory._card_task)
+            tabs.current_tab.return_value = 1
+            self.inventory._reveal_agenda_campaign(second)
+            self.assertIs(self.inventory._pending_cards[0], second)
+            await self.inventory._card_task
+            self.assertIn(second, self.inventory._campaigns)
+            self.assertIn(first, self.inventory._campaigns)
+            self.assertEqual(self.inventory._search_var.get(), second.name)
+        asyncio.run(run())
+
     def test_slow_art_does_not_delay_rewards_and_is_cancelled_on_reload(self):
         async def run():
             started = asyncio.Event()

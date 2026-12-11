@@ -73,7 +73,6 @@ class ProgressSyncTests(IsolatedAsyncioTestCase):
         t._mnt_task = None
         t.inventory = []
         t._maintenance_task = AsyncMock()
-        t.gui.inv.add_campaign = AsyncMock()
         campaign = Mock(id="a", drops=[], eligible=True, upcoming=False,
                         ends_at=datetime.now(timezone.utc))
         campaign.can_earn_within.return_value = False
@@ -82,5 +81,5 @@ class ProgressSyncTests(IsolatedAsyncioTestCase):
         await t._mnt_task
         self.assertEqual(t.inventory, [campaign])
         self.assertTrue(t._catalog_incomplete)
-        t.gui.inv.add_campaign.assert_awaited_once_with(campaign, batch=True)
+        t.gui.inv.set_catalog.assert_called_once_with([campaign])
 

@@ -2358,6 +2358,9 @@ class InventoryOverview:
         self._cache: ImageCache = manager._cache
         self._settings: Settings = manager._twitch.settings
         self._agenda: CampaignAgendaDialog | None = None
+        self._pending_cards = deque()
+        self._card_task = None
+        self._pending_reveal = None
         self._art_queue = deque()
         self._art_task: asyncio.Task | None = None
         self._filters = {
@@ -2520,7 +2523,28 @@ class InventoryOverview:
 
     def _on_tab_switched(self, event: tk.Event[ttk.Notebook]) -> None:
         if self._manager.tabs.current_tab() == 1:
-            # refresh only if we're switching to the tab
+            self.refresh()
+            self._start_pending_cards()
+
+    def set_catalog(self, campaigns):
+        self._pending_cards.extend(campaigns)
+        self._start_pending_cards()
+
+    def _start_pending_cards(self):
+        if (self._pending_cards and self._manager.tabs.current_tab() == 1
+                and (self._card_task is None or self._card_task.done())):
+            self._card_task = asyncio.create_task(self._render_pending_cards())
+
+    async def _render_pending_cards(self):
+        while self._pending_cards and self._manager.tabs.current_tab() == 1:
+            campaign = self._pending_cards.popleft()
+            await self.add_campaign(campaign, batch=True)
+            self._update_visibility(campaign)
+            if self._pending_reveal is campaign:
+                self._pending_reveal = None
+                self._reveal_agenda_campaign(campaign)
+            await asyncio.sleep(0.01)
+        if self._manager.tabs.current_tab() == 1:
             self.refresh()
 
     def get_status(self, campaign: DropsCampaign) -> tuple[str, str]:
@@ -2741,7 +2765,8 @@ class InventoryOverview:
             self._agenda.table.focus_set()
         else:
             self._agenda = CampaignAgendaDialog(
-                self._canvas.winfo_toplevel(), self._campaigns.keys, self._reveal_agenda_campaign
+                self._canvas.winfo_toplevel(), lambda: (*self._campaigns, *self._pending_cards),
+                self._reveal_agenda_campaign
             )
 
     def _schedule_agenda_refresh(self) -> None:
@@ -2750,6 +2775,11 @@ class InventoryOverview:
 
     def _reveal_agenda_campaign(self, campaign: DropsCampaign) -> None:
         if campaign not in self._campaigns:
+            if campaign in self._pending_cards:
+                self._pending_cards.remove(campaign)
+                self._pending_cards.appendleft(campaign)
+                self._pending_reveal = campaign
+                self._start_pending_cards()
             return
         if not campaign.eligible:
             self._filters["not_linked"].set(1)
@@ -2928,7 +2958,12 @@ class InventoryOverview:
                 logger.debug("Inventory artwork unavailable")
             await asyncio.sleep(0)
 
-    def cancel_artwork(self):
+    def cancel_rendering(self):
+        if self._card_task is not None:
+            self._card_task.cancel()
+            self._card_task = None
+        self._pending_cards.clear()
+        self._pending_reveal = None
         if self._art_task is not None:
             self._art_task.cancel()
             self._art_task = None
@@ -2952,7 +2987,7 @@ class InventoryOverview:
             self.refresh()
 
     def clear(self) -> None:
-        self.cancel_artwork()
+        self.cancel_rendering()
         for child in self._main_frame.winfo_children():
             child.destroy()
         self._drops.clear()
@@ -4990,8 +5025,9 @@ class GUIManager:
 
         while True:
             try:
-                # Drain pending Tk events non-blockingly
-                while do_one_event(DONT_WAIT):
+                # Give network callbacks time even while Tk is laying out a large inventory.
+                deadline = monotonic() + 0.012
+                while do_one_event(DONT_WAIT) and monotonic() < deadline:
                     pass
             except tk.TclError:
                 # Root window was destroyed
@@ -5234,7 +5270,7 @@ class GUIManager:
         """
         if self._manual_claim_task is not None:
             self._manual_claim_task.cancel()
-        self.inv.cancel_artwork()
+        self.inv.cancel_rendering()
         self.tray.stop()
         self.close_hud()
         logging.getLogger("TwitchDrops").removeHandler(self._handler)

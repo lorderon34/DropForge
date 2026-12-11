@@ -1786,21 +1786,7 @@ class Twitch:
                 switch_triggers.update(campaign.time_triggers)
             self.inventory.append(campaign)
             self._campaigns[campaign.id] = campaign
-        # concurrently add the campaigns into the GUI
-        # NOTE: this fetches pictures from the CDN, so might be slow without a cache
-        status_update(
-            _("gui", "status", "adding_campaigns").format(counter=f"(0/{len(campaigns)})")
-        )
-        for i, campaign in enumerate(campaigns, start=1):
-            await self.gui.inv.add_campaign(campaign, batch=True)
-            if i % 4 == 0 or i == len(campaigns):
-                status_update(_("gui", "status", "adding_campaigns").format(
-                    counter=f"({i}/{len(campaigns)})"))
-                await asyncio.sleep(0)
-                if self.gui.close_requested:
-                    raise ExitRequest()
-        if self.gui.tabs.current_tab() == 1:
-            self.gui.inv.refresh()
+        self.gui.inv.set_catalog(campaigns)
         self._mnt_triggers.extend(sorted(switch_triggers))
         # trim out all triggers that we're already past
         now = datetime.now(timezone.utc)
