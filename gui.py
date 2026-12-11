@@ -40,6 +40,8 @@ if sys.platform == "darwin":
 import dropforge_update
 from account_profiles import AccountProfilesError, get_account_profiles
 import youtube_account
+from overview import Overview, caption
+from workspace_ui import SessionBar, CampaignDirectory, apply_surfaces
 from version import __version__
 from translate import _
 from cache import ImageCache
@@ -1920,6 +1922,8 @@ class TrayIcon:
     def notify(
         self, message: str, title: str | None = None, duration: float = 10
     ) -> asyncio.Task[None] | None:
+        if hasattr(self._manager, 'session_bar'):
+            self._manager.session_bar.notify(message)
         # do nothing if the user disabled notifications
         if not self._manager._twitch.settings.tray_notifications:
             return None
@@ -1947,7 +1951,7 @@ class TrayIcon:
 
 
 class Notebook:
-    NAV_MARKS = ("◉", "◇", "⚙", "?", "✦")
+    NAV_MARKS = ("⌂", "◇", "⚙", "?", "◷", "▤", "▦")
     SHORTCUT_MODIFIER = "Command" if sys.platform == "darwin" else "Control"
     SHORTCUT_LABEL = "⌘" if sys.platform == "darwin" else "Ctrl"
 
@@ -1963,14 +1967,15 @@ class Notebook:
 
         shell = ttk.Frame(master, style="AppShell.TFrame")
         shell.grid(column=0, row=0, sticky="nsew")
-        shell.rowconfigure(0, weight=1)
+        self.shell = shell
+        shell.rowconfigure(1, weight=1)
         shell.columnconfigure(1, weight=1)
         master.rowconfigure(0, weight=1)
         master.columnconfigure(0, weight=1)
 
         self.sidebar = ttk.Frame(shell, style="Sidebar.TFrame", padding=(14, 18))
-        self.sidebar.grid(column=0, row=0, sticky="ns")
-        self.sidebar.configure(width=224)
+        self.sidebar.grid(column=0, row=0, rowspan=2, sticky="ns")
+        self.sidebar.configure(width=198)
         self.sidebar.grid_propagate(False)
         self.sidebar.columnconfigure(0, weight=1)
         self.sidebar.rowconfigure(3, weight=1)
@@ -1978,7 +1983,7 @@ class Notebook:
         brand = ttk.Frame(self.sidebar, style="Sidebar.TFrame")
         brand.grid(column=0, row=0, sticky="ew", pady=(0, 22))
         brand_art = Image_module.open(resource_path("icons/dropforge-mark.png")).convert("RGBA")
-        brand_art.thumbnail((56, 56), Image_module.Resampling.LANCZOS)
+        brand_art.thumbnail((42, 42), Image_module.Resampling.LANCZOS)
         self._brand_image = PhotoImage(master=brand, image=brand_art)
         ttk.Label(brand, image=self._brand_image, style="BrandIcon.TLabel").grid(
             column=0, row=0, rowspan=2, sticky="w", padx=(0, 10)
@@ -1986,7 +1991,7 @@ class Notebook:
         ttk.Label(brand, text=APP_NAME, style="Brand.TLabel").grid(
             column=1, row=0, sticky="sw"
         )
-        ttk.Label(brand, text="TWITCH DROPS", style="BrandCaption.TLabel").grid(
+        ttk.Label(brand, text=f"v{__version__}", style="BrandCaption.TLabel").grid(
             column=1, row=1, sticky="nw", pady=(2, 0)
         )
 
@@ -2007,7 +2012,7 @@ class Notebook:
         ).grid(column=0, row=5, sticky="w")
 
         self.page_host = ttk.Frame(shell, style="Content.TFrame", padding=(14, 10, 8, 8))
-        self.page_host.grid(column=1, row=0, sticky="nsew")
+        self.page_host.grid(column=1, row=1, sticky="nsew")
         self.page_host.rowconfigure(0, weight=1)
         self.page_host.columnconfigure(0, weight=1)
 
@@ -2039,6 +2044,18 @@ class Notebook:
             self.select_tab(index)
         else:
             widget.grid_remove()
+
+    def arrange_home_navigation(self):
+        # Keep the existing tab indices so saved shortcuts and inventory callbacks still work.
+        for index, row in enumerate((0, 2, 4, 7, 5, 6, 1)):
+            self._nav_buttons[index].grid_configure(row=row)
+        self.account_nav = ttk.Button(self._nav_host, text=caption("♙   Conta", "♙   Account"),
+                                     style="Nav.TButton", command=self._manager.overview.account)
+        self.account_nav.grid(row=3, column=0, sticky="ew", pady=3)
+        def preferences():
+            self.select_tab(2)
+            self._manager.settings._show_section("preferences")
+        self._nav_buttons[2].configure(command=preferences)
 
     def _select_by_key(self, index: int, _event: tk.Event) -> str:
         self.select_tab(index)
@@ -2335,55 +2352,14 @@ class InventoryOverview:
         filter_frame = ttk.LabelFrame(
             master, text=_("gui", "inventory", "filter", "name"), padding=(4, 0, 4, 4)
         )
-        LABEL_SPACING = 20
-        filter_frame.grid(column=0, row=0, columnspan=2, sticky="nsew")
-        ttk.Label(
-            filter_frame, text=_("gui", "inventory", "filter", "show"), padding=(0, 0, 10, 0)
-        ).grid(column=0, row=0)
-        icolumn = 0
-        ttk.Checkbutton(
-            filter_frame, variable=self._filters["not_linked"], command=self.refresh
-        ).grid(column=(icolumn := icolumn + 1), row=0)
-        ttk.Label(
-            filter_frame,
-            text=_("gui", "inventory", "filter", "not_linked"),
-            padding=(0, 0, LABEL_SPACING, 0),
-        ).grid(column=(icolumn := icolumn + 1), row=0)
-        ttk.Checkbutton(
-            filter_frame, variable=self._filters["upcoming"], command=self.refresh
-        ).grid(column=(icolumn := icolumn + 1), row=0)
-        ttk.Label(
-            filter_frame,
-            text=_("gui", "inventory", "filter", "upcoming"),
-            padding=(0, 0, LABEL_SPACING, 0),
-        ).grid(column=(icolumn := icolumn + 1), row=0)
-        ttk.Checkbutton(
-            filter_frame, variable=self._filters["expired"], command=self.refresh
-        ).grid(column=(icolumn := icolumn + 1), row=0)
-        ttk.Label(
-            filter_frame,
-            text=_("gui", "inventory", "filter", "expired"),
-            padding=(0, 0, LABEL_SPACING, 0),
-        ).grid(column=(icolumn := icolumn + 1), row=0)
-        ttk.Checkbutton(
-            filter_frame, variable=self._filters["excluded"], command=self.refresh
-        ).grid(column=(icolumn := icolumn + 1), row=0)
-        ttk.Label(
-            filter_frame,
-            text=_("gui", "inventory", "filter", "excluded"),
-            padding=(0, 0, LABEL_SPACING, 0),
-        ).grid(column=(icolumn := icolumn + 1), row=0)
-        ttk.Checkbutton(
-            filter_frame, variable=self._filters["finished"], command=self.refresh
-        ).grid(column=(icolumn := icolumn + 1), row=0)
-        ttk.Label(
-            filter_frame,
-            text=_("gui", "inventory", "filter", "finished"),
-            padding=(0, 0, LABEL_SPACING, 0),
-        ).grid(column=(icolumn := icolumn + 1), row=0)
-        ttk.Button(
-            filter_frame, text=_("gui", "inventory", "filter", "refresh"), command=self.refresh
-        ).grid(column=(icolumn := icolumn + 1), row=0)
+        filter_frame.grid(column=0,row=0,columnspan=2,sticky="ew",pady=(0,4))
+        for col,key in enumerate(("not_linked","upcoming","expired","excluded","finished")):
+            ttk.Checkbutton(filter_frame, text=_("gui","inventory","filter",key),
+                            variable=self._filters[key],command=self.refresh,
+                            style="Settings.TCheckbutton").grid(row=0,column=col,sticky="w",padx=5)
+        filter_frame.columnconfigure(5,weight=1)
+        ttk.Button(filter_frame,text=_("gui","inventory","filter","refresh"),command=self.refresh).grid(
+            row=0,column=5,sticky="e",padx=5)
         search_frame = ttk.Frame(master)
         search_frame.grid(column=0, row=1, columnspan=2, sticky="ew", pady=(7, 5))
         search_frame.columnconfigure(1, weight=1)
@@ -2456,7 +2432,7 @@ class InventoryOverview:
         for column in range(3):
             self._radar_cards.columnconfigure(column, weight=1, uniform="deadline-card")
         # Inventory view
-        self._canvas = tk.Canvas(master, scrollregion=(0, 0, 0, 0))
+        self._canvas = tk.Canvas(master, scrollregion=(0, 0, 0, 0), highlightthickness=0, bd=0)
         self._canvas.grid(column=0, row=3, sticky="nsew")
         master.rowconfigure(3, weight=1)
         master.columnconfigure(0, weight=1)
@@ -2753,6 +2729,10 @@ class InventoryOverview:
             return
         if not campaign.eligible:
             self._filters["not_linked"].set(1)
+        if campaign.finished:
+            self._filters["finished"].set(1)
+        if campaign.expired:
+            self._filters["expired"].set(1)
         if campaign.upcoming:
             self._filters["upcoming"].set(1)
         if campaign.game.name in self._settings.exclude:
@@ -2797,14 +2777,14 @@ class InventoryOverview:
         campaign_frame.columnconfigure(3, weight=10000)
         # Name
         ttk.Label(
-            campaign_frame, text=campaign.name, takefocus=False, width=45
+            campaign_frame, text=campaign.name, style="SettingsHeading.TLabel", takefocus=False, width=45
         ).grid(column=0, row=0, columnspan=2, sticky="w")
         # Status
         status_text, status_color = self.get_status(campaign)
         status_label = ttk.Label(
             campaign_frame, text=status_text, takefocus=False, foreground=status_color
         )
-        status_row = ttk.Frame(campaign_frame)
+        status_row = ttk.Frame(campaign_frame, style="SettingsBody.TFrame")
         status_row.grid(column=1, row=1, sticky="ew", padx=4)
         status_row.columnconfigure(0, weight=1)
         status_label.grid(column=0, row=0, sticky="w")
@@ -2880,7 +2860,7 @@ class InventoryOverview:
             campaign_frame, orient="vertical", takefocus=False
         ).grid(column=2, row=0, rowspan=5, sticky="ns")
         # Drops display
-        drops_row = ttk.Frame(campaign_frame)
+        drops_row = ttk.Frame(campaign_frame, style="SettingsBody.TFrame")
         drops_row.grid(column=3, row=0, rowspan=5, sticky="nsew", padx=4)
         drops_row.rowconfigure(0, weight=1)
         for i, drop in enumerate(campaign.drops):
@@ -3074,15 +3054,6 @@ class SettingsPanel:
 
         master.columnconfigure(0, weight=1)
         master.rowconfigure(2, weight=1)
-        header = ttk.Frame(master, style="Page.TFrame")
-        header.grid(column=0, row=0, sticky="ew", pady=(0, 12))
-        ttk.Label(
-            header, text=_("gui", "tabs", "settings"), style="SettingsTitle.TLabel"
-        ).grid(column=0, row=0, sticky="w")
-        ttk.Label(
-            header, text=_("gui", "settings", "description"), style="Muted.TLabel"
-        ).grid(column=0, row=1, sticky="w", pady=(3, 0))
-
         tabs = ttk.Frame(master, style="Page.TFrame")
         tabs.grid(column=0, row=1, sticky="ew", pady=(0, 12))
         body = ttk.Frame(master, style="Page.TFrame")
@@ -3110,6 +3081,8 @@ class SettingsPanel:
 
     def _show_section(self, name: str) -> None:
         self._active_section = name
+        if hasattr(self._manager, "session_bar"):
+            self._manager.session_bar.update_title()
         for key, section in self._sections.items():
             self._section_buttons[key].configure(
                 style="SettingsActiveTab.TButton" if key == name else "SettingsTab.TButton"
@@ -4460,89 +4433,48 @@ class HelpTab:
         self._twitch = manager._twitch
         master.rowconfigure(0, weight=1)
         master.columnconfigure(0, weight=1)
-        # use a frame to center the content within the tab
-        center_frame = ttk.Frame(master)
-        center_frame.grid(column=0, row=0)
-        # use a frame for the bottom row specifically
-        bottom_frame = ttk.Frame(master)
-        bottom_frame.grid(column=0, row=1, sticky="nsew")
-        irow = 0
-        # About
-        about = ttk.LabelFrame(center_frame, padding=(4, 0, 4, 4), text="About")
-        about.grid(column=0, row=(irow := irow + 1), sticky="nsew", padx=2)
-        about.columnconfigure(2, weight=1)
-        # About - created by
-        ttk.Label(
-            about, text="Application created by: ", anchor="e"
-        ).grid(column=0, row=0, sticky="nsew")
-        LinkLabel(
-            about, link="https://github.com/DevilXD", text="DevilXD"
-        ).grid(column=1, row=0, sticky="nsew")
-        # About - repo link
-        ttk.Label(about, text="Repository: ", anchor="e").grid(column=0, row=1, sticky="nsew")
-        LinkLabel(
-            about,
-            link="https://github.com/DevilXD/TwitchDropsMiner",
-            text="https://github.com/DevilXD/TwitchDropsMiner",
-        ).grid(column=1, row=1, sticky="nsew")
-        # About - donate
-        ttk.Separator(
-            about, orient="horizontal"
-        ).grid(column=0, row=2, columnspan=3, sticky="nsew")
-        ttk.Label(about, text="Donate: ", anchor="e").grid(column=0, row=3, sticky="nsew")
-        LinkLabel(
-            about,
-            link="https://www.buymeacoffee.com/DevilXD",
-            text=(
-                "If you like the application and found it useful, "
-                "please consider donating a small amount of money to support me. Thank you!"
-            ),
-            wraplength=self.WIDTH,
-        ).grid(column=1, row=3, sticky="nsew")
-        # Useful links
-        links = ttk.LabelFrame(
-            center_frame, padding=(4, 0, 4, 4), text=_("gui", "help", "links", "name")
-        )
-        links.grid(column=0, row=(irow := irow + 1), sticky="nsew", padx=2)
-        LinkLabel(
-            links,
-            link="https://www.twitch.tv/drops/inventory",
-            text=_("gui", "help", "links", "inventory"),
-        ).grid(column=0, row=0, sticky="nsew")
-        LinkLabel(
-            links,
-            link="https://www.twitch.tv/drops/campaigns",
-            text=_("gui", "help", "links", "campaigns"),
-        ).grid(column=0, row=1, sticky="nsew")
-        ttk.Label(
-            links,
-            text=_("gui", "help", "shortcuts").format(modifier=Notebook.SHORTCUT_LABEL),
-            style="Muted.TLabel",
-            wraplength=self.WIDTH,
-        ).grid(column=0, row=2, sticky="w", pady=(4, 0))
-        # How It Works
-        howitworks = ttk.LabelFrame(
-            center_frame, padding=(4, 0, 4, 4), text=_("gui", "help", "how_it_works")
-        )
-        howitworks.grid(column=0, row=(irow := irow + 1), sticky="nsew", padx=2)
-        ttk.Label(
-            howitworks, text=_("gui", "help", "how_it_works_text"), wraplength=self.WIDTH
-        ).grid(sticky="nsew")
-        getstarted = ttk.LabelFrame(
-            center_frame, padding=(4, 0, 4, 4), text=_("gui", "help", "getting_started")
-        )
-        getstarted.grid(column=0, row=(irow := irow + 1), sticky="nsew", padx=2)
-        ttk.Label(
-            getstarted, text=_("gui", "help", "getting_started_text"), wraplength=self.WIDTH
-        ).grid(sticky="nsew")
+        topics = ttk.Notebook(master)
+        topics.grid(row=0,column=0,sticky="nsew",pady=(0,12))
 
-        # Invalidate button
-        invalidate_frame = ttk.Frame(bottom_frame)
-        bottom_frame.columnconfigure(0, weight=1)  # center within the column
-        invalidate_frame.grid(column=0, row=0, sticky="nse")
-        ttk.Label(
-            invalidate_frame, text=_("gui", "help", "invalidate", "text")
-        ).grid(column=0, row=0)
+        def topic(title):
+            page = ttk.Frame(topics,style="SettingsCard.TFrame",padding=(20,16))
+            topics.add(page,text=title)
+            page.columnconfigure(0,weight=1)
+            return page
+
+        def heading(page,title):
+            ttk.Label(page,text=title,style="SettingsHeading.TLabel").pack(anchor="w",pady=(0,12))
+
+        def paragraph(page,text):
+            label=ttk.Label(page,text=text,style="SettingsMuted.TLabel",justify="left",wraplength=660)
+            label.pack(fill="x",pady=(0,12))
+            label.bind("<Configure>",lambda e:label.configure(wraplength=max(140,e.width-4)))
+
+        def action(page,text,url):
+            ttk.Button(page,text=text,command=partial(webopen,url)).pack(anchor="w",pady=3)
+
+        guide=topic(caption("Primeiros passos","Getting started"))
+        heading(guide,_("gui","help","getting_started"))
+        paragraph(guide,_("gui","help","getting_started_text"))
+        links=topic(caption("Recursos e atalhos","Resources and shortcuts"))
+        heading(links,_("gui","help","links","name"))
+        action(links,_("gui","help","links","inventory"),"https://www.twitch.tv/drops/inventory")
+        action(links,_("gui","help","links","campaigns"),"https://www.twitch.tv/drops/campaigns")
+        paragraph(links,_("gui","help","shortcuts").format(modifier=Notebook.SHORTCUT_LABEL))
+        heading(links,_("gui","help","how_it_works"))
+        paragraph(links,_("gui","help","how_it_works_text"))
+        about=topic(caption("Projeto","Project"))
+        heading(about,f"DropForge   v{__version__}")
+        action(about,caption("Página do DropForge","DropForge website"),"https://lorderon34.github.io/DropForge/")
+        action(about,caption("Repositório do DropForge","DropForge repository"),"https://github.com/lorderon34/DropForge")
+        paragraph(about,caption("Baseado no Twitch Drops Miner, de DevilXD.","Based on Twitch Drops Miner by DevilXD."))
+        action(about,"Twitch Drops Miner · DevilXD","https://github.com/DevilXD/TwitchDropsMiner")
+        action(about,caption("Apoiar DevilXD","Support DevilXD"),"https://www.buymeacoffee.com/DevilXD")
+        invalidate_frame = ttk.Frame(master,style="SettingsCard.TFrame",padding=(14,8))
+        invalidate_frame.grid(row=1,column=0,sticky="ew")
+        invalidate_frame.columnconfigure(0,weight=1)
+        ttk.Label(invalidate_frame,text=_("gui","help","invalidate","text"),
+                  style="SettingsMuted.TLabel").grid(column=0,row=0,sticky="w")
         self._invalidate_button: ttk.Button = ttk.Button(
             invalidate_frame,
             text=_("gui", "help", "invalidate", "button"),
@@ -4597,20 +4529,6 @@ class AchievementJournal:
 
         master.columnconfigure(0, weight=1)
         master.rowconfigure(4, weight=1)
-        header = ttk.Frame(master, style="Page.TFrame")
-        header.grid(column=0, row=0, sticky="ew", pady=(2, 15))
-        header.columnconfigure(0, weight=1)
-        ttk.Label(
-            header,
-            text=_("gui", "history", "title"),
-            style="HistoryTitle.TLabel",
-        ).grid(column=0, row=0, sticky="w")
-        ttk.Label(
-            header,
-            text=_("gui", "history", "subtitle"),
-            style="Muted.TLabel",
-        ).grid(column=0, row=1, sticky="w", pady=(3, 0))
-
         self._stats: dict[str, StringVar] = {
             key: StringVar(master, value="0")
             for key in ("total", "today", "session")
@@ -4635,7 +4553,7 @@ class AchievementJournal:
             ttk.Label(
                 card,
                 textvariable=self._stats[key],
-                style="HeroPercent.TLabel",
+                style="HistoryValue.TLabel",
             ).grid(column=0, row=1, sticky="w", pady=(2, 0))
 
         toolbar = ttk.Frame(master, style="Page.TFrame")
@@ -4822,6 +4740,7 @@ class GUIManager:
         self._close_dialog: tk.Toplevel | None = None
         self._diagnostics_window: tk.Toplevel | None = None
         self._hud_window: MiniHUD | None = None
+        self._manual_claim_task = None
         self._root = root = Tk(className=WINDOW_TITLE)
         # withdraw immediately to prevent the window from flashing
         self._root.withdraw()
@@ -4850,7 +4769,7 @@ class GUIManager:
         self._fonts: dict[str, Font] = {}
         # end of style changes
 
-        root_frame = ttk.Frame(root, padding=12)
+        root_frame = ttk.Frame(root, padding=0)
         root_frame.grid(column=0, row=0, sticky="nsew")
         root.rowconfigure(0, weight=1)
         root.columnconfigure(0, weight=1)
@@ -4864,8 +4783,12 @@ class GUIManager:
         main_frame.columnconfigure(2, weight=4)
         # Keep the connection readout at its requested width. ConsoleOutput's
         # weighted row absorbs changes in height.
-        self.tabs.add_tab(main_frame, name=_("gui", "tabs", "main"))
+        home_frame = ttk.Frame(self.tabs.page_host, style="Page.TFrame")
+        self.overview = Overview(home_frame, self)
+        self.overview.pack(fill="both", expand=True)
+        self.tabs.add_tab(home_frame, name=caption("Início", "Home"))
         self.status = StatusBar(self, main_frame)
+        self.status._label.master.grid_remove()
         self.websockets = WebsocketStatus(self, main_frame)
         self.login = LoginForm(self, main_frame)
         self.progress = CampaignProgress(self, main_frame)
@@ -4888,8 +4811,15 @@ class GUIManager:
         history_frame = ttk.Frame(self.tabs.page_host, style="Page.TFrame", padding=12)
         self.history = AchievementJournal(self, history_frame)
         self.tabs.add_tab(
-            history_frame, name=_("gui", "tabs", "history"), search=self.history.focus_search
+            history_frame, name=caption("Histórico", "History"), search=self.history.focus_search
         )
+        self.tabs.add_tab(main_frame, name=caption("Monitor", "Monitor"))
+        campaigns_frame = ttk.Frame(self.tabs.page_host, style="Page.TFrame", padding=12)
+        self.campaign_directory = CampaignDirectory(campaigns_frame, self)
+        self.tabs.add_tab(campaigns_frame, name=caption("Campanhas", "Campaigns"),
+                          search=self.campaign_directory.search.focus_set)
+        self.tabs.arrange_home_navigation()
+        self.session_bar = SessionBar(self, self.tabs.shell)
         # clamp minimum window size (update geometry first)
         root.update_idletasks()
         root.minsize(
@@ -5262,6 +5192,8 @@ class GUIManager:
         """
         Closes the window. Invalidates the logger.
         """
+        if self._manual_claim_task is not None:
+            self._manual_claim_task.cancel()
         self.tray.stop()
         self.close_hud()
         logging.getLogger("TwitchDrops").removeHandler(self._handler)
@@ -5287,6 +5219,31 @@ class GUIManager:
 
     def set_games(self, games: set[Game]) -> None:
         self.settings.set_games(games)
+
+    def claim_ready_rewards(self):
+        if self._manual_claim_task is not None and not self._manual_claim_task.done():
+            return
+        ready = [drop for campaign in self._twitch.inventory for drop in campaign.drops
+                 if drop.can_claim]
+        if not ready:
+            self.session_bar.notify(caption("Nenhuma recompensa pronta para resgate.",
+                                            "No rewards are ready to claim."))
+            self.session_bar.notifications()
+            return
+
+        async def claim():
+            confirmed = 0
+            for drop in ready:
+                if drop.can_claim:
+                    try:
+                        confirmed += int(await drop.claim())
+                    except Exception:
+                        logger.exception("Manual reward claim failed")
+            self.session_bar.notify(caption("Resgates confirmados", "Confirmed claims") +
+                                    f"  ·  {confirmed}/{len(ready)}")
+            self.session_bar.notifications()
+
+        self._manual_claim_task = asyncio.create_task(claim())
 
     def show_diagnostics(self) -> None:
         if self._diagnostics_window is not None:
@@ -5385,24 +5342,24 @@ class GUIManager:
             # Switch to a configurable ttk theme for better color control
             if sys.platform != "darwin" and self._style.theme_use() != "clam":
                 self._style.theme_use("clam")
-            bg = "#0d0e14"
+            bg = "#14131f"
             fg = "#f2eff9"
             sel_bg = "#573578"
             sel_fg = "#ffffff"
             link = "#d0a2ff"
-            surface = "#171821"
-            header = "#22212c"
+            surface = "#222130"
+            header = "#302b3f"
             fieldbg = "#12131a"
             border = "#343240"
             muted = "#9b98a9"
             accent = "#b56dff"
             accent_hover = "#c68eff"
-            card = "#1b1c25"
-            sidebar = "#11121a"
-            hero = "#261a33"
+            card = "#222130"
+            sidebar = "#1d1b2b"
+            hero = "#33273f"
             hero_border = "#48305d"
             hero_muted = "#c1b4d0"
-            mint = "#62e8cf"
+            mint = "#81ddb0"
             watching_bg = "#332341"
             watching_fg = "#f4ecff"
         else:
@@ -5690,12 +5647,19 @@ class GUIManager:
             padding=(12, 11),
             anchor="w",
         )
+        nav_layout = [("Button.padding", {"sticky": "nswe", "children": [
+            ("Button.focus", {"sticky": "nswe", "children": [
+                ("Button.label", {"sticky": "w"})
+            ]})
+        ]})]
+        for nav_style in ("Nav.TButton", "NavActive.TButton"):
+            s.layout(nav_style, nav_layout)
         s.map("Nav.TButton", background=[("active", header)], foreground=[("active", fg)])
         s.configure(
             "NavActive.TButton",
-            background=hero,
-            foreground=accent,
-            bordercolor=hero,
+            background=sel_bg,
+            foreground=fg,
+            bordercolor=sel_bg,
             padding=(12, 11),
             anchor="w",
         )
@@ -5799,6 +5763,17 @@ class GUIManager:
             bordercolor=border,
         )
 
+        s.configure("Footer.TLabel", foreground=muted, background=sidebar, font=("Segoe UI", 9))
+        s.configure("PageTitle.TLabel", foreground=fg, background=bg, font=("Segoe UI", 20, "bold"))
+        apply_surfaces(self, dark, surface, border, accent, bg, header)
+        self.session_bar.theme_icons(dark)
+        s.configure("Treeview", relief="flat", borderwidth=0)
+        s.configure("Treeview.Heading", relief="flat", lightcolor=header, darkcolor=header)
+        s.configure("TEntry", lightcolor=border, darkcolor=border, bordercolor=border)
+        s.configure("TCombobox", lightcolor=border, darkcolor=border, bordercolor=border)
+        s.configure("TLabelframe", relief="flat", borderwidth=0)
+        s.configure("TLabelframe.Label", background=surface, foreground=accent)
+        s.configure("HistoryValue.TLabel", background=card, foreground=fg, font=self._fonts["hero_percent"])
         # Pure Tk widgets
         # Console text
         self.output.configure_theme(bg=surface, fg=fg, sel_bg=sel_bg, sel_fg=sel_fg)

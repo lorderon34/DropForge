@@ -33,6 +33,7 @@ class DashboardLayoutTests(unittest.TestCase):
         ):
             self.gui = GUIManager(twitch)
         self.addCleanup(self.gui.close_window)
+        self.gui.tabs.select_tab(5)
         self.gui._root.minsize(1080, 720)
 
     def assert_widget_visible(self, widget, container):
@@ -131,3 +132,29 @@ class DashboardLayoutTests(unittest.TestCase):
             labels.extend(frame.winfo_children())
         truncated = [label for label in labels if label.cget("text").endswith("…")]
         self.assertEqual(len(truncated), 3)
+
+    def test_overview_reads_live_campaign_and_routes_actions(self):
+        gui = self.gui
+        self.show_drop("Marvel Rivals", "Season 11", "Reward")
+        campaign = gui.progress._drop.campaign
+        campaign.active = campaign.eligible = True
+        campaign.finished = False
+        campaign.remaining_drops = 3
+        gui._twitch.inventory = [campaign]
+        gui.tabs.select_tab(0)
+        gui._root.geometry("1080x720")
+        gui._root.update()
+        view = gui.overview
+        view.refresh()
+        visible_text = [view.itemcget(i, "text") for i in view.find_all() if view.type(i) == "text"]
+        self.assertIn("Marvel Rivals", visible_text)
+        self.assertIn("48%", visible_text)
+        self.assertIn("3", visible_text)
+        for button in view._buttons.values():
+            self.assert_widget_visible(button, view)
+        view._buttons["account"].invoke()
+        self.assertEqual(gui.tabs.current_tab(), 2)
+        self.assertEqual(gui.settings._active_section, "account")
+        gui.tabs.select_tab(0)
+        view._buttons["observer"].invoke()
+        self.assertEqual(gui.settings._active_section, "account")

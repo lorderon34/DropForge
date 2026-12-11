@@ -501,6 +501,7 @@ class _AuthState:
                 COOKIES_PATH.unlink(missing_ok=True)
             else:
                 raise RuntimeError("Login verification failure (step #1)")
+            self.login_name = validate_response.get("login", "")
             self.user_id = int(validate_response["user_id"])
             cookie["persistent"] = str(self.user_id)
             logger.info(f"Login successful, user ID: {self.user_id}")
@@ -520,6 +521,7 @@ class Twitch:
     def __init__(self, settings: Settings):
         self.settings: Settings = settings
         # State management
+        self.observer_paused = False
         self._state: State = State.IDLE
         self._state_change = asyncio.Event()
         self.wanted_games: list[Game] = []
@@ -835,7 +837,7 @@ class Twitch:
         # NOTE: watch task is explicitly restarted on each new run
         if self._watching_task is not None:
             self._watching_task.cancel()
-        self._watching_task = asyncio.create_task(self._watch_loop())
+        self._watching_task = None if self.observer_paused else asyncio.create_task(self._watch_loop())
         # Add default topics
         self.websocket.add_topics([
             WebsocketTopic("User", "Drops", auth_state.user_id, self.process_drops),
@@ -1266,7 +1268,25 @@ class Twitch:
             and channel.acl_based > watching_channel.acl_based
         )
 
+    def pause_observer(self):
+        self.observer_paused = True
+        if self._watching_task is not None:
+            self._watching_task.cancel()
+            self._watching_task = None
+        self.stop_watching()
+        self.change_state(State.IDLE)
+
+    def start_observer(self):
+        if self._state is State.EXIT or not self._auth_state._logged_in.is_set():
+            return
+        self.observer_paused = False
+        if self._watching_task is None or self._watching_task.done():
+            self._watching_task = asyncio.create_task(self._watch_loop())
+        self.change_state(State.INVENTORY_FETCH)
+
     def watch(self, channel: Channel, *, update_status: bool = True):
+        if self.observer_paused:
+            return
         self.gui.tray.change_icon("active")
         self.gui.channels.set_watching(channel)
         self.watching_channel.set(channel)

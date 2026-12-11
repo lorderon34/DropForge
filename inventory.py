@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import re
+import asyncio
 import math
 import logging
 from enum import Enum
@@ -165,11 +166,19 @@ class BaseDrop:
         return delim.join(benefit.name for benefit in self.benefits)
 
     async def claim(self) -> bool:
-        was_claimed = self.is_claimed
+        async with self._claim_lock:
+            if self.is_claimed:
+                return True
+            return await self._record_claim()
+
+    @cached_property
+    def _claim_lock(self) -> asyncio.Lock:
+        return asyncio.Lock()
+
+    async def _record_claim(self) -> bool:
         result = await self._claim()
         if result:
-            if not was_claimed:
-                self._twitch.gui.history.record_claim(self.campaign, self)
+            self._twitch.gui.history.record_claim(self.campaign, self)
             self.is_claimed = result
             claim_text = (
                 f"{self.campaign.game.name}\n"

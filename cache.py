@@ -127,8 +127,16 @@ class ImageCache:
         # NOTE: If self._hashes ever stops being updated in both above if cases,
         # this will need to be moved
         self._altered = True
-        if size is None:
-            size = image.size
+        return self._photo(img_hash, image, size or image.size)
+
+    def resident_thumbnail(self, url: URLType, size: ImageSize) -> PhotoImage | None:
+        """Reuse already loaded inventory artwork without starting another request."""
+        entry = self._hashes.get(url)
+        if entry and (image := self._images.get(entry["hash"])) is not None:
+            return self._photo(entry["hash"], image, size)
+        return None
+
+    def _photo(self, img_hash: ImageHash, image: Image, size: ImageSize) -> PhotoImage:
         photo_key = (img_hash, size)
         if photo_key in self._photos:
             return self._photos[photo_key]
