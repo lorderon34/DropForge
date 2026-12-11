@@ -82,5 +82,5 @@ class ProgressSyncTests(IsolatedAsyncioTestCase):
         await t._mnt_task
         self.assertEqual(t.inventory, [campaign])
         self.assertTrue(t._catalog_incomplete)
-        t.gui.inv.add_campaign.assert_awaited_once_with(campaign)
+        t.gui.inv.add_campaign.assert_awaited_once_with(campaign, batch=True)
 

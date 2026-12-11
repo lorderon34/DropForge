@@ -10,7 +10,7 @@ import logging
 import plistlib
 import tkinter as tk
 from pathlib import Path
-from collections import Counter
+from collections import Counter, deque
 from collections import abc
 from textwrap import dedent
 from math import log10, ceil
@@ -2358,6 +2358,8 @@ class InventoryOverview:
         self._cache: ImageCache = manager._cache
         self._settings: Settings = manager._twitch.settings
         self._agenda: CampaignAgendaDialog | None = None
+        self._art_queue = deque()
+        self._art_task: asyncio.Task | None = None
         self._filters = {
             "not_linked": IntVar(
                 master, self._settings.priority_mode is PriorityMode.PRIORITY_ONLY
@@ -2573,7 +2575,8 @@ class InventoryOverview:
         try:
             if not self._radar_cards.winfo_exists():
                 return
-            self._update_deadline_radar()
+            if self._manager.tabs.current_tab() == 1:
+                self._update_deadline_radar()
             self._schedule_agenda_refresh()
             self._radar_timer = self._radar_cards.after(
                 60_000, self._refresh_deadline_radar_clock
@@ -2784,7 +2787,7 @@ class InventoryOverview:
             scroll = self._canvas.yview_scroll
         scroll(delta, "units")
 
-    async def add_campaign(self, campaign: DropsCampaign) -> None:
+    async def add_campaign(self, campaign: DropsCampaign, *, batch: bool = False) -> None:
         campaign_frame = ttk.Frame(
             self._main_frame,
             style="Card.TFrame",
@@ -2874,8 +2877,9 @@ class InventoryOverview:
             takefocus=False,
         ).grid(column=1, row=4, sticky="nw", padx=4)
         # Image
-        campaign_image = await self._cache.get(campaign.image_url, size=(108, 144))
-        ttk.Label(campaign_frame, image=campaign_image).grid(column=0, row=1, rowspan=4)
+        cover = ttk.Label(campaign_frame)
+        cover.grid(column=0, row=1, rowspan=4)
+        self._art_queue.append((cover, campaign.image_url, (108, 144)))
         # Drops separator
         ttk.Separator(
             campaign_frame, orient="vertical", takefocus=False
@@ -2895,19 +2899,17 @@ class InventoryOverview:
             drop_frame.grid(column=i, row=0, padx=4)
             benefits_frame = ttk.Frame(drop_frame)
             benefits_frame.grid(column=0, row=0)
-            benefit_images: list[PhotoImage] = await asyncio.gather(
-                *(self._cache.get(benefit.image_url, (80, 80)) for benefit in drop.benefits)
-            )
-            for i, benefit, image in zip(range(len(drop.benefits)), drop.benefits, benefit_images):
-                ttk.Label(
-                    benefits_frame,
-                    text=benefit.name,
-                    image=image,
-                    compound="bottom",
-                ).grid(column=i, row=0, padx=5)
+            for index, benefit in enumerate(drop.benefits):
+                image_label = ttk.Label(benefits_frame, text=benefit.name, compound="bottom")
+                image_label.grid(column=index, row=0, padx=5)
+                self._art_queue.append((image_label, benefit.image_url, (80, 80)))
             self._drops[drop.id] = label = ttk.Label(drop_frame, justify=tk.CENTER)
             self.update_progress(drop, label)
             label.grid(column=0, row=1)
+        if self._art_task is None or self._art_task.done():
+            self._art_task = asyncio.create_task(self._load_inventory_art())
+        if batch:
+            return
         if self._manager.tabs.current_tab() == 1:
             self._update_visibility(campaign)
             self._update_deadline_radar()
@@ -2915,6 +2917,22 @@ class InventoryOverview:
             self._canvas_update()
         else:
             self._update_deadline_radar()
+
+    async def _load_inventory_art(self):
+        while self._art_queue:
+            label, url, size = self._art_queue.popleft()
+            try:
+                image = await self._cache.get(url, size)
+                label.configure(image=image)
+            except (OSError, ValueError, tk.TclError):
+                logger.debug("Inventory artwork unavailable")
+            await asyncio.sleep(0)
+
+    def cancel_artwork(self):
+        if self._art_task is not None:
+            self._art_task.cancel()
+            self._art_task = None
+        self._art_queue.clear()
 
     def _priority_button_options(self, game_name: str) -> dict[str, str]:
         if game_name in self._settings.priority:
@@ -2934,6 +2952,7 @@ class InventoryOverview:
             self.refresh()
 
     def clear(self) -> None:
+        self.cancel_artwork()
         for child in self._main_frame.winfo_children():
             child.destroy()
         self._drops.clear()
@@ -5215,6 +5234,7 @@ class GUIManager:
         """
         if self._manual_claim_task is not None:
             self._manual_claim_task.cancel()
+        self.inv.cancel_artwork()
         self.tray.stop()
         self.close_hud()
         logging.getLogger("TwitchDrops").removeHandler(self._handler)

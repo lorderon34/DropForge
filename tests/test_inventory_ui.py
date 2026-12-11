@@ -117,6 +117,24 @@ class InventorySearchUiTests(unittest.TestCase):
         self.root.destroy()
         _.set_language(self.previous_language)
 
+    def test_slow_art_does_not_delay_rewards_and_is_cancelled_on_reload(self):
+        async def run():
+            started = asyncio.Event()
+            async def slow(*args):
+                started.set()
+                await asyncio.Event().wait()
+            self.inventory._cache.get = slow
+            await asyncio.wait_for(self.inventory.add_campaign(FakeCampaign("Other")), .5)
+            await asyncio.wait_for(started.wait(), .5)
+            task = self.inventory._art_task
+            self.assertIn("drop-1", self.inventory._drops)
+            self.assertFalse(task.done())
+            self.inventory.clear()
+            await asyncio.gather(task, return_exceptions=True)
+            self.assertTrue(task.cancelled())
+            self.assertFalse(self.inventory._art_queue)
+        asyncio.run(run())
+
     def test_search_reveals_non_priority_campaign_and_counts_results(self):
         display = self.inventory._campaigns[self.campaign]
         self.assertEqual(display["frame"].winfo_manager(), "")

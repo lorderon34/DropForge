@@ -419,11 +419,11 @@ class DropsCampaign:
 
     @property
     def required_minutes(self) -> int:
-        return max(d.total_required_minutes for d in self.drops)
+        return max((d.total_required_minutes for d in self.drops), default=0)
 
     @property
     def remaining_minutes(self) -> int:
-        return max(d.total_remaining_minutes for d in self.drops)
+        return max((d.total_remaining_minutes for d in self.drops), default=0)
 
     @property
     def progress(self) -> float:

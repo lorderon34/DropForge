@@ -1791,26 +1791,16 @@ class Twitch:
         status_update(
             _("gui", "status", "adding_campaigns").format(counter=f"(0/{len(campaigns)})")
         )
-        add_campaign_tasks: list[asyncio.Task[None]] = [
-            asyncio.create_task(self.gui.inv.add_campaign(campaign))
-            for campaign in campaigns
-        ]
-        try:
-            for i, coro in enumerate(asyncio.as_completed(add_campaign_tasks), start=1):
-                await coro
-                status_update(
-                    _("gui", "status", "adding_campaigns").format(
-                        counter=f"({i}/{len(campaigns)})"
-                    )
-                )
-                # this is needed here explicitly, because cache reads from disk don't raise this
+        for i, campaign in enumerate(campaigns, start=1):
+            await self.gui.inv.add_campaign(campaign, batch=True)
+            if i % 4 == 0 or i == len(campaigns):
+                status_update(_("gui", "status", "adding_campaigns").format(
+                    counter=f"({i}/{len(campaigns)})"))
+                await asyncio.sleep(0)
                 if self.gui.close_requested:
                     raise ExitRequest()
-        except Exception:
-            # asyncio.as_completed doesn't cancel tasks on errors
-            for task in add_campaign_tasks:
-                task.cancel()
-            raise
+        if self.gui.tabs.current_tab() == 1:
+            self.gui.inv.refresh()
         self._mnt_triggers.extend(sorted(switch_triggers))
         # trim out all triggers that we're already past
         now = datetime.now(timezone.utc)
