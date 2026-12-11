@@ -35,7 +35,7 @@
       "inLanguage": "en",
       "url": "https://lorderon34.github.io/DropForge/en/",
       "image": "https://lorderon34.github.io/DropForge/assets/overview-en.webp",
-      "softwareVersion": "2026.12.10.3",
+      "softwareVersion": "2026.12.10.4",
     "downloadUrl": "https://github.com/lorderon34/DropForge/releases/latest/download/DropForge-Windows.zip",
       "license": "https://github.com/lorderon34/DropForge/blob/main/LICENSE",
       "offers": {
@@ -151,10 +151,10 @@
 
     <section class="getting-started container" id="whats-new" aria-labelledby="whats-new-title">
     <div class="section-heading">
-      <h2 id="whats-new-title">DropForge 2026.12.10.3 for Windows</h2>
+      <h2 id="whats-new-title">DropForge 2026.12.10.4 for Windows</h2>
     </div>
     <ol class="setup-list">
-      <li><h3>Faster campaign updates</h3><p>When one campaign changes, the directory updates its row and keeps your selection. In a Windows test with 250 sample campaigns, the median update took 11 ms, down from 30 ms. <a href="https://github.com/lorderon34/DropForge/releases/tag/dropforge-2026.12.10.3">See the measurements and release notes</a>.</p></li>
+      <li><h3>Drop progress confirmed by Twitch</h3><p>The overview shows how many minutes Twitch has recorded for the selected reward. If a live update is delayed, DropForge checks the inventory. Open <strong>Diagnostics</strong> in the sidebar to see why a campaign is waiting. <a href="https://github.com/lorderon34/DropForge/releases/tag/dropforge-2026.12.10.4">Read the release notes</a>.</p></li>
       <li><h3>Update from inside DropForge</h3><p>Open <strong>Settings → Preferences → Updates</strong> and select <strong>Check for updates</strong>. If a newer version is available, choose <strong>Download and restart</strong>.</p></li>
       <li><h3>Did the old version get stuck on restart?</h3><p>Close the app. <a href="https://github.com/lorderon34/DropForge/releases/latest/download/DropForge-Windows.zip">Download and extract the ZIP</a>, then replace only <code>DropForge.exe</code> in your current folder. Leave the other files in place to keep profiles and settings.</p></li>
     </ol>
@@ -197,8 +197,8 @@
           <h3>If collection cannot start</h3>
           <details><summary>The sign-in browser did not open</summary><p>Check that Chrome, Edge, or Brave is installed and read the message in Output. After resolving the problem, use Continue sign-in when available or restart DropForge.</p></details>
           <details><summary>Search is empty or a game is missing</summary><p>Confirm sign-in and your linked game account, clear the search, and reload campaigns. Check Twitch for a campaign available to your account and confirm that it has started.</p></details>
-          <details><summary>The app is waiting</summary><p>Check Priority, Exclude, your chosen mode, and the campaign deadline. On the Main tab, click <strong>Diagnóstico</strong> to open the campaign diagnostics report. If no eligible channel is online, wait for one to become available.</p></details>
-          <details><summary>Progress is not moving</summary><p>Check Output and the campaign diagnostics report. Progress updates can take time. Watching another stream on the same Twitch account while DropForge collects can interfere with tracking. Also check your connection and campaign status.</p></details>
+          <details><summary>The app is waiting</summary><p>Check Priority, Exclude, your chosen mode, and the campaign deadline. Open <strong>Diagnostics</strong> in the sidebar to see why a campaign is waiting. If no eligible channel is online, wait for one to become available.</p></details>
+          <details><summary>Progress is not moving</summary><p>In <strong>Overview</strong>, check the minutes recorded for the selected reward. When “Waiting for sync” appears, DropForge checks the Twitch inventory automatically. In <strong>Diagnostics</strong>, check whether the campaign is queued and a channel is selected.</p></details>
           <details><summary>How to update later</summary><p>Close DropForge, download and extract the new ZIP, and replace the executable in your installation. Keep your local settings and session files to reuse them.</p></details>
           <h3>Help improve DropForge</h3>
           <p>Report a problem or suggest an improvement in the repository.</p>
