@@ -90,10 +90,30 @@ class WorkspaceUITests(TestCase):
         self.assertFalse(directory.table.get_children())
         directory.query.set("FALL")
         self.assertEqual(directory.table.get_children(), ("123",))
+        second = SimpleNamespace(**{**vars(c), "id": "456"})
+        g._twitch.inventory = [second, c]
+        directory.refresh()
+        directory.table.selection_set("123")
+        g._twitch.inventory.reverse()
+        directory.refresh()
+        self.assertEqual(directory.table.get_children(), ("123", "456"))
+        self.assertEqual(directory.table.selection(), ("123",))
         g.session_bar.profile_button.invoke()
         self.assertEqual(g.session_bar.title.cget("text"), "Conta")
         g.tabs._nav_buttons[2].invoke()
         self.assertEqual(g.session_bar.title.cget("text"), "Configurações")
+
+    def test_dashboard_keeps_one_button_command_across_redraws(self):
+        view = self.gui.overview
+        view.refresh()
+        original = {key: button.cget("command") for key, button in view._buttons.items()}
+        self.assertIn("observer", original)
+        self.gui.status.update("Changed")
+        view.refresh()
+        for key, command in original.items():
+            self.assertEqual(view._buttons[key].cget("command"), command)
+        view._buttons["account"].invoke()
+        self.assertEqual(self.gui.settings._active_section, "account")
 
     def test_real_notification_feed_and_empty_claim_feedback(self):
         g = self.gui

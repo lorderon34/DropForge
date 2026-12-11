@@ -88,9 +88,14 @@ class Overview(tk.Canvas):
         font = self._font(size, bold)
         value = str(value)
         if width and font.measure(value) > width:
-            while value and font.measure(value + "…") > width:
-                value = value[:-1]
-            value += "…"
+            low, high = 0, len(value)
+            while low < high:
+                mid = (low + high + 1) // 2
+                if font.measure(value[:mid] + "…") <= width:
+                    low = mid
+                else:
+                    high = mid - 1
+            value = value[:low] + "…"
         return self.create_text(
             x, y, text=value, font=font, fill=color or self.fg, anchor="w", **kw
         )
@@ -132,10 +137,9 @@ class Overview(tk.Canvas):
     def _button(self, key, x, y, w, h, label, command, accent=False):
         button = self._buttons.get(key)
         if button is None:
-            button = self._buttons[key] = ttk.Button(self, cursor="hand2")
+            button = self._buttons[key] = ttk.Button(self, cursor="hand2", command=command)
         button.configure(
             text=label,
-            command=command,
             style="Primary.TButton" if accent else "TButton",
         )
         button.place(x=int(x), y=int(y), width=int(w), height=int(h))
@@ -143,6 +147,17 @@ class Overview(tk.Canvas):
     def account(self):
         self.manager.tabs.select_tab(2)
         self.manager.settings._show_section("account")
+
+    def toggle_observer(self):
+        m = self.manager
+        task = getattr(m._twitch, "_watching_task", None)
+        if not m.login._account_connected:
+            self.account()
+        elif task is not None and not task.done() and not m._twitch.observer_paused:
+            m._twitch.pause_observer()
+        else:
+            m._twitch.start_observer()
+        self.refresh()
 
     def campaign(self):
         self.manager.tabs.select_tab(1)
@@ -391,17 +406,8 @@ class Overview(tk.Canvas):
             else caption("Iniciar observador", "Start observer")
         )
 
-        def toggle():
-            if not connected:
-                self.account()
-            elif enabled:
-                m._twitch.pause_observer()
-            else:
-                m._twitch.start_observer()
-            self.refresh()
-
         actions = [
-            ("observer", observer, toggle),
+            ("observer", observer, self.toggle_observer),
             (
                 "games",
                 caption("Gerenciar campanhas", "Manage campaigns"),

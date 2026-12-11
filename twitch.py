@@ -1105,7 +1105,7 @@ class Twitch:
             elif self._state is State.RESTART:
                 raise ReloadRequest()
             elif self._state is State.EXIT:
-                self.gui.tray.change_icon("pickaxe")
+                # Closing for an update must not depend on the tray icon.
                 self.gui.status.update(_("gui", "status", "exiting"))
                 # we've been requested to exit the application
                 break

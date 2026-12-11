@@ -121,25 +121,26 @@ class CampaignDirectory:
                 campaign_state(c, current, paused),
             )
         self.campaigns = campaigns
-        if self.last_rows == rows:
+        previous = self.last_rows or {}
+        order_changed = tuple(previous) != tuple(rows)
+        if self.last_rows is not None and not order_changed and previous == rows:
             return
-        self.last_rows = rows
-        for key in self.table.get_children():
-            if key not in rows:
-                self.table.delete(key)
-        for i, (key, row) in enumerate(rows.items()):
-            if self.table.exists(key):
-                self.table.item(key, values=row)
-                self.table.move(key, "", i)
-            else:
+        removed = previous.keys() - rows.keys()
+        if removed:
+            self.table.delete(*removed)
+        for key, row in rows.items():
+            if key not in previous:
                 self.table.insert("", "end", iid=key, values=row)
-        self.count.configure(
-            text=(
-                caption("Campanhas", "Campaigns") + f"  ·  {len(rows)}"
-                if rows
-                else caption("Nenhuma campanha para exibir.", "No campaigns to show.")
+            elif previous[key] != row:
+                self.table.item(key, values=row)
+        if order_changed and rows:
+            self.table.set_children("", *rows)
+        if self.last_rows is None or len(previous) != len(rows):
+            self.count.configure(
+                text=(caption("Campanhas", "Campaigns") + f"  ·  {len(rows)}"
+                      if rows else caption("Nenhuma campanha para exibir.", "No campaigns to show."))
             )
-        )
+        self.last_rows = rows
 
     def reveal(self):
         selection = self.table.selection()
