@@ -3,7 +3,7 @@ from types import SimpleNamespace
 from unittest import IsolatedAsyncioTestCase, TestCase
 from unittest.mock import AsyncMock, Mock
 
-from constants import State
+from constants import State, PriorityMode
 from gui import GUIManager
 from twitch import Twitch
 import test_close_behavior
@@ -102,6 +102,37 @@ class WorkspaceUITests(TestCase):
         self.assertEqual(g.session_bar.title.cget("text"), "Conta")
         g.tabs._nav_buttons[2].invoke()
         self.assertEqual(g.session_bar.title.cget("text"), "Configurações")
+
+    def test_sidebar_diagnostics_and_selected_reward_progress(self):
+        g = self.gui
+        g.tabs.diagnostics_nav.invoke()
+        g._root.update()
+        self.assertTrue(g._diagnostics_window.winfo_viewable())
+        g._diagnostics_window.destroy()
+        campaign = SimpleNamespace(
+            game=SimpleNamespace(name="Game"), name="Campaign", active=True,
+            total_drops=2, finished=False, progress=.25, remaining_minutes=90,
+            eligible=True, remaining_drops=2, claimed_drops=0,
+        )
+        g._twitch.inventory = [campaign]
+        g._twitch.settings.priority_mode = PriorityMode.PRIORITY_ONLY
+        g._twitch.settings.priority = []
+        g.overview.refresh()
+        self.assertIsNone(g.overview._featured)
+        g._twitch.settings.priority = ["Game"]
+        g.overview.refresh()
+        self.assertIs(g.overview._featured, campaign)
+        drop = SimpleNamespace(campaign=campaign, progress=.5, remaining_minutes=30,
+                               rewards_text=lambda: "Reward")
+        g.progress._drop = drop
+        for progress, expected in [(.5, "50%"), (.52, "52%")]:
+            drop.progress = progress
+            g.overview.refresh()
+            labels = [g.overview.itemcget(i, "text") for i in g.overview.find_all()
+                      if g.overview.type(i) == "text"]
+            self.assertIn(expected, labels)
+            self.assertIn("25%", labels)
+            self.assertIn("Reward", labels)
 
     def test_dashboard_keeps_one_button_command_across_redraws(self):
         view = self.gui.overview

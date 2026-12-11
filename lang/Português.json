@@ -40,6 +40,8 @@
             "cleanup": "Limpando os Canais...",
             "gathering": "Coletando Canais...",
             "switching": "Mudando o canal...",
+            "inventory_retry": "Inventário da Twitch indisponível. Nova tentativa em um minuto.",
+            "partial_catalog": "Catálogo incompleto na Twitch. Usando o inventário disponível e tentando novamente em cinco minutos.",
             "fetching_inventory": "Coletando inventário...",
             "fetching_campaigns": "Coletando campanhas...",
             "adding_campaigns": "Adicionando as campanhas para o sistema... {counter}"

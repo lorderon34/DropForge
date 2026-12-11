@@ -309,16 +309,6 @@ class TimedDrop(BaseDrop):
     def _on_state_changed(self) -> None:
         self._twitch.gui.inv.update_drop(self)
 
-    def _update_real_minutes(self, delta: int) -> None:
-        if self.real_current_minutes + delta < 0:
-            self.real_current_minutes = 0
-        if self.real_current_minutes + delta < self.required_minutes:
-            self.real_current_minutes += delta
-        else:
-            self.real_current_minutes = self.required_minutes
-        self.extra_current_minutes = 0
-        self._on_state_changed()
-
     def _bump_minutes(self, channel: Channel | None) -> bool:
         if self.can_earn(channel):
             self.extra_current_minutes += 1
@@ -339,12 +329,12 @@ class TimedDrop(BaseDrop):
         self._twitch.gui.display_drop(self, countdown=countdown, subone=subone)
 
     def update_minutes(self, new_minutes: int):
-        delta: int = new_minutes - self.real_current_minutes
-        if self.real_current_minutes + delta < 0:
-            delta = -self.real_current_minutes
-        elif self.real_current_minutes + delta > self.required_minutes:
-            delta = self.required_minutes - self.real_current_minutes
-        self.campaign._update_real_minutes(delta)
+        if self.is_claimed:
+            return
+        self.real_current_minutes = max(0, min(new_minutes, self.required_minutes))
+        self.extra_current_minutes = 0
+        self._on_state_changed()
+
 
 
 class DropsCampaign:
@@ -450,12 +440,6 @@ class DropsCampaign:
             key=lambda d: d.remaining_minutes,
         )
         return drops[0] if drops else None
-
-    def _update_real_minutes(self, delta: int) -> None:
-        for drop in self.drops:
-            drop._update_real_minutes(delta)
-        if (first_drop := self.first_drop) is not None:
-            first_drop.display()
 
     def _base_can_earn(
         self, channel: Channel | None = None, ignore_channel_status: bool = False

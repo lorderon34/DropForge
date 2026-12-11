@@ -42,6 +42,8 @@ def icon(master, name, color, size=20):
     elif name == "clock":
         circle(2, 2, 22, 22)
         line(12, 5, 12, 12, 17, 15)
+    elif name == "pulse":
+        line(2, 13, 7, 13, 10, 5, 14, 20, 17, 11, 22, 11)
     elif name == "monitor":
         rect(2, 3, 22, 17)
         line(12, 17, 12, 21)

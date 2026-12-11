@@ -6,6 +6,7 @@ from datetime import datetime, timezone
 from tkinter.font import Font
 from tkinter import ttk
 
+from constants import PriorityMode
 from translate import _
 from interface_icons import icon
 
@@ -177,7 +178,13 @@ class Overview(tk.Canvas):
             c for c in inventory if c.active and c.total_drops and not c.finished
         ]
         drop = m.progress._drop
-        campaign = drop.campaign if drop else next(iter(campaigns), None)
+        settings = m._twitch.settings
+        priority_only = settings.priority_mode is PriorityMode.PRIORITY_ONLY
+        def allowed(c):
+            name = c.game.name
+            return (c.eligible and name not in settings.exclude
+                    and (not priority_only or name in settings.priority))
+        campaign = drop.campaign if drop else next((c for c in campaigns if allowed(c)), None)
         self._featured = campaign
         self._art(getattr(campaign, "image_url", None))
         paused = getattr(m._twitch, "observer_paused", False)
@@ -192,7 +199,8 @@ class Overview(tk.Canvas):
                 if paused
                 else caption("Em andamento", "In progress")
                 if watching and drop and c is drop.campaign
-                else caption("Disponível", "Available"),
+                else caption("Disponível", "Available") if allowed(c)
+                else caption("Fora da fila", "Outside queue"),
             )
             for c in campaigns[:3]
         ]
@@ -222,8 +230,21 @@ class Overview(tk.Canvas):
                 "Your featured campaign appears after inventory sync.",
             )
         )
-        progress = campaign.progress if campaign else None
-        remaining = campaign.remaining_minutes if campaign else None
+        if campaigns and campaign is None:
+            title = caption("Nenhuma campanha na fila", "No campaign in queue")
+            subtitle = caption("Confira os motivos em Diagnóstico.", "See Diagnostics for the reasons.")
+        if drop:
+            subtitle = drop.rewards_text().replace("\n", " · ")
+        featured = drop or campaign
+        progress = featured.progress if featured else None
+        remaining = featured.remaining_minutes if featured else None
+        waiting = watching and getattr(m._twitch, "progress_waiting", False)
+        if waiting:
+            heading = caption("AGUARDANDO SINCRONIZAÇÃO", "WAITING FOR SYNC")
+        elif drop:
+            heading = caption("DROP SELECIONADO", "SELECTED DROP")
+        else:
+            heading = caption("CAMPANHA EM DESTAQUE", "FEATURED CAMPAIGN")
         watching_task = getattr(m._twitch, "_watching_task", None)
         enabled = watching_task is not None and not watching_task.done() and not paused
         thumbnails = tuple(
@@ -248,6 +269,7 @@ class Overview(tk.Canvas):
             claimed,
             title,
             subtitle,
+            heading,
             progress,
             remaining,
             rows,
@@ -356,7 +378,7 @@ class Overview(tk.Canvas):
         self._text(
             tx,
             y + 25,
-            caption("CAMPANHA EM DESTAQUE", "FEATURED CAMPAIGN"),
+            heading,
             12,
             purple,
             True,

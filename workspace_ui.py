@@ -226,6 +226,9 @@ class SessionBar:
             image=self.icons[7],
             compound="left",
         )
+        self.diagnostics_icon = image("pulse")
+        tabs.diagnostics_nav.configure(image=self.diagnostics_icon, compound="left",
+                                       text="  " + caption("Diagnóstico", "Diagnostics"))
         self.bell.configure(image=self.icons[-1], compound="left")
         self.profile_button.configure(image=self.icons[7], compound="left")
 

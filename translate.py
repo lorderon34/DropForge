@@ -55,6 +55,8 @@ class GUIStatus(TypedDict):
     cleanup: str
     gathering: str
     switching: str
+    inventory_retry: str
+    partial_catalog: str
     fetching_inventory: str
     fetching_campaigns: str
     adding_campaigns: str
@@ -569,6 +571,8 @@ default_translation: Translation = {
             "cleanup": "Cleaning up channels...",
             "gathering": "Gathering channels...",
             "switching": "Switching the channel...",
+            "inventory_retry": "Twitch inventory unavailable. Retrying in one minute.",
+            "partial_catalog": "The Twitch catalog is incomplete. Using available inventory and retrying in five minutes.",
             "fetching_inventory": "Fetching inventory...",
             "fetching_campaigns": "Fetching campaigns...",
             "adding_campaigns": "Adding campaigns to inventory... {counter}",

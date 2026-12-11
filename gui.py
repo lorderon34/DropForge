@@ -818,6 +818,22 @@ class CampaignDiagnosticsDialog:
         content.tag_configure(
             "muted", foreground=manager._style.lookup("Muted.TLabel", "foreground")
         )
+        if getattr(twitch, "_catalog_incomplete", False):
+            content.insert("end", _("gui", "status", "partial_catalog") + "\n\n", "reason")
+        if getattr(twitch, "observer_paused", False):
+            content.insert("end", caption("Observador pausado.", "Observer paused.") + "\n\n", "reason")
+        elif getattr(twitch, "watching_channel", None) is not None:
+            channel = twitch.watching_channel.get_with_default(None)
+            if channel is None:
+                message = caption("Nenhum canal selecionado para acompanhar.",
+                                  "No channel is selected for tracking.")
+            elif twitch.progress_waiting:
+                message = caption("Canal selecionado. Aguardando confirmação de progresso da Twitch.",
+                                  "Channel selected. Waiting for Twitch to confirm progress.")
+            else:
+                message = caption("A Twitch informou o progresso do Drop nesta sessão.",
+                                  "Twitch reported Drop progress in this session.")
+            content.insert("end", message + "\n\n", "reason")
         if not diagnoses:
             content.insert("end", text("empty") + "\n\n", "reason")
             content.insert("end", text("empty_tip") + "\n", "muted")
@@ -2052,6 +2068,11 @@ class Notebook:
         self.account_nav = ttk.Button(self._nav_host, text=caption("♙   Conta", "♙   Account"),
                                      style="Nav.TButton", command=self._manager.overview.account)
         self.account_nav.grid(row=3, column=0, sticky="ew", pady=3)
+        self.diagnostics_nav = ttk.Button(
+            self._nav_host, text=caption("Diagnóstico", "Diagnostics"),
+            style="Nav.TButton", command=self._manager.show_diagnostics,
+        )
+        self.diagnostics_nav.grid(row=8, column=0, sticky="ew", pady=3)
         def preferences():
             self.select_tab(2)
             self._manager.settings._show_section("preferences")

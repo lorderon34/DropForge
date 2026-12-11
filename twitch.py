@@ -4,7 +4,7 @@ import re
 import json
 import asyncio
 import logging
-from time import time
+from time import monotonic, time
 from copy import deepcopy
 from itertools import chain
 from functools import partial
@@ -521,6 +521,10 @@ class Twitch:
     def __init__(self, settings: Settings):
         self.settings: Settings = settings
         # State management
+        self._catalog_incomplete = False
+        self.progress_waiting = False
+        self._progress_revision = 0
+        self._last_progress_advance = monotonic()
         self.observer_paused = False
         self._state: State = State.IDLE
         self._state_change = asyncio.Event()
@@ -862,7 +866,15 @@ class Twitch:
                 self.gui.tray.change_icon("maint")
                 # ensure the websocket is running
                 await self.websocket.start()
-                await self.fetch_inventory()
+                try:
+                    await self.fetch_inventory()
+                except (GQLException, aiohttp.ContentTypeError):
+                    self.gui.status.update(_("gui", "status", "inventory_retry"))
+                    if self._state is State.INVENTORY_FETCH:
+                        self._state_change.clear()
+                        with suppress(asyncio.TimeoutError):
+                            await asyncio.wait_for(self._state_change.wait(), timeout=60)
+                    continue
                 self.gui.set_games(set(campaign.game for campaign in self.inventory))
                 # Save state on every inventory fetch
                 self.save()
@@ -1120,6 +1132,8 @@ class Twitch:
     @task_wrapper(critical=True)
     async def _watch_loop(self) -> NoReturn:
         interval: float = WATCH_INTERVAL.total_seconds()
+        next_query = 0.0
+        last_channel = None
         while True:
             channel: Channel = await self.watching_channel.get()
             if not channel.online:
@@ -1133,60 +1147,39 @@ class Twitch:
                 logger.log(CALL, f"Watch requested failed for channel: {channel.name}")
             # wait ~15 seconds for a progress update
             await asyncio.sleep(15 - min(time() - last_sent, 15))
-            if self.gui.progress.minute_almost_done():
-                # If the previous update was more than ~60s ago, and the progress tracker
-                # isn't counting down anymore, that means Twitch has temporarily
-                # stopped reporting drop's progress. To ensure the timer keeps at least somewhat
-                # accurate time, we can use GQL to query for the current drop,
-                # or even "pretend" mining as a last resort option.
-                handled: bool = False
-
-                # Solution 1: use GQL to query for the currently mined drop status
+            if self.watching_channel.get_with_default(None) is not channel:
+                continue
+            if channel is not last_channel:
+                next_query = 0.0
+                last_channel = channel
+            if self.gui.progress.minute_almost_done() and monotonic() >= next_query:
+                next_query = monotonic() + 60
+                revision = self._progress_revision
                 try:
                     context = await self.gql_request(
-                        GQL_QUERIES["CurrentDrop"].with_variables(
-                            {"channelID": str(channel.id)}
-                        )
+                        GQL_QUERIES["CurrentDrop"].with_variables({"channelID": str(channel.id)})
                     )
-                    drop_data: JsonType | None = (
-                        context["data"]["currentUser"]["dropCurrentSession"]
+                    user = (context.get("data") or {}).get("currentUser") or {}
+                    session = user.get("dropCurrentSession") or {}
+                except (GQLException, RequestException):
+                    session = {}
+                if (self.watching_channel.get_with_default(None) is channel
+                        and revision == self._progress_revision):
+                    updated = self._record_drop_progress(
+                        session.get("dropID"), session.get("currentMinutesWatched"), channel
                     )
-                except GQLException:
-                    drop_data = None
-                if drop_data is not None:
-                    gql_drop: TimedDrop | None = self._drops.get(drop_data["dropID"])
-                    if gql_drop is not None and gql_drop.can_earn(channel):
-                        gql_drop.update_minutes(drop_data["currentMinutesWatched"])
-                        drop_text: str = (
-                            f"{gql_drop.name} ({gql_drop.campaign.game}, "
-                            f"{gql_drop.current_minutes}/{gql_drop.required_minutes})"
-                        )
-                        logger.log(CALL, f"Drop progress from GQL: {drop_text}")
-                        handled = True
-
-                # Solution 2: If GQL fails, figure out which campaign we're most likely mining
-                # right now, and then bump up the minutes on it's drops
-                if not handled:
-                    if (active_campaign := self.get_active_campaign(channel)) is not None:
-                        active_campaign.bump_minutes(channel)
-                        # NOTE: This usually gets overwritten below
-                        drop_text = f"Unknown drop ({active_campaign.game})"
-                        if (active_drop := active_campaign.first_drop) is not None:
-                            active_drop.display()
-                            drop_text = (
-                                f"{active_drop.name} ({active_drop.campaign.game}, "
-                                f"{active_drop.current_minutes}/{active_drop.required_minutes})"
-                            )
-                        logger.log(CALL, f"Drop progress from active search: {drop_text}")
-                        handled = True
-                    else:
-                        logger.log(CALL, "No active drop could be determined")
+                    self.progress_waiting = not updated
+            if (self.watching_channel.get_with_default(None) is channel
+                    and monotonic() - self._last_progress_advance >= 15 * 60):
+                self.progress_waiting = True
+                self._last_progress_advance = monotonic()
+                self.change_state(State.INVENTORY_FETCH)
             await self._watch_sleep(interval - min(time() - last_sent, interval))
 
     @task_wrapper(critical=True)
     async def _maintenance_task(self) -> None:
         now = datetime.now(timezone.utc)
-        next_period = now + timedelta(hours=1)
+        next_period = now + timedelta(minutes=5 if self._catalog_incomplete else 60)
         while True:
             # exit if there's no need to repeat the loop
             now = datetime.now(timezone.utc)
@@ -1289,6 +1282,9 @@ class Twitch:
             return
         self.gui.tray.change_icon("active")
         self.gui.channels.set_watching(channel)
+        if self.watching_channel.get_with_default(None) is not channel:
+            self.progress_waiting = True
+            self._last_progress_advance = monotonic()
         self.watching_channel.set(channel)
         if update_status:
             status_text = _("status", "watching").format(channel=channel.name)
@@ -1472,9 +1468,22 @@ class Twitch:
         else:
             drop_text = "<Unknown>"
         logger.log(CALL, f"Drop update from websocket: {drop_text}")
-        if drop is not None and drop.can_earn(self.watching_channel.get_with_default(None)):
-            # the received payload is for the drop we expected
-            drop.update_minutes(message["data"]["current_progress_min"])
+        self._record_drop_progress(drop_id, message["data"]["current_progress_min"], watching_channel)
+
+    def _record_drop_progress(self, drop_id, minutes, channel: Channel | None) -> bool:
+        drop = self._drops.get(drop_id)
+        if drop is None or type(minutes) is not int or minutes < 0 or drop.is_claimed:
+            return False
+        before = drop.real_current_minutes
+        drop.update_minutes(minutes)
+        if channel is None or not drop.can_earn(channel):
+            return False
+        if drop.real_current_minutes > before:
+            self._last_progress_advance = monotonic()
+        self._progress_revision += 1
+        self.progress_waiting = False
+        drop.display()
+        return True
 
     @task_wrapper
     async def process_notifications(self, user_id: int, message: JsonType):
@@ -1666,18 +1675,22 @@ class Twitch:
                 for cid in campaign_ids
             ]
         )
-        fetched_data: dict[str, JsonType] = {
-            (campaign_data := response_json["data"]["user"]["dropCampaign"])["id"]: campaign_data
-            for response_json in response_list
-        }
-        return self._merge_data(campaign_ids, fetched_data)
+        fetched_data = {}
+        for response in response_list:
+            details = ((response.get("data") or {}).get("user") or {}).get("dropCampaign")
+            if details and details.get("id") in campaign_ids:
+                cid = details["id"]
+                fetched_data[cid] = self._merge_data(campaign_ids[cid], details)
+        return fetched_data
 
     async def fetch_inventory(self) -> None:
         status_update = self.gui.status.update
         status_update(_("gui", "status", "fetching_inventory"))
         # fetch in-progress campaigns (inventory)
         response = await self.gql_request(GQL_QUERIES["Inventory"])
-        inventory: JsonType = response["data"]["currentUser"]["inventory"]
+        inventory = ((response.get("data") or {}).get("currentUser") or {}).get("inventory")
+        if not isinstance(inventory, dict) or "dropCampaignsInProgress" not in inventory:
+            raise GQLException("Inventory unavailable")
         ongoing_campaigns: list[JsonType] = inventory["dropCampaignsInProgress"] or []
         # this contains claimed benefit edge IDs, not drop IDs
         claimed_benefits: dict[str, datetime] = {
@@ -1685,8 +1698,15 @@ class Twitch:
         }
         inventory_data: dict[str, JsonType] = {c["id"]: c for c in ongoing_campaigns}
         # fetch general available campaigns data (campaigns)
-        response = await self.gql_request(GQL_QUERIES["Campaigns"])
-        available_list: list[JsonType] = response["data"]["currentUser"]["dropCampaigns"] or []
+        self._catalog_incomplete = False
+        try:
+            response = await self.gql_request(GQL_QUERIES["Campaigns"])
+            available_list = ((response.get("data") or {}).get("currentUser") or {}).get("dropCampaigns")
+        except (GQLException, aiohttp.ContentTypeError):
+            available_list = None
+        if available_list is None:
+            self._catalog_incomplete = True
+            available_list = []
         applicable_statuses = ("ACTIVE", "UPCOMING")
         available_campaigns: dict[str, JsonType] = {
             c["id"]: c
@@ -1701,7 +1721,11 @@ class Twitch:
         ]
         try:
             for coro in asyncio.as_completed(fetch_campaigns_tasks):
-                chunk_campaigns_data = await coro
+                try:
+                    chunk_campaigns_data = await coro
+                except (GQLException, aiohttp.ContentTypeError):
+                    self._catalog_incomplete = True
+                    continue
                 # merge the inventory and campaigns datas together
                 inventory_data = self._merge_data(inventory_data, chunk_campaigns_data)
         except Exception:
@@ -1709,6 +1733,8 @@ class Twitch:
             for task in fetch_campaigns_tasks:
                 task.cancel()
             raise
+        if self._catalog_incomplete:
+            self.print(_("gui", "status", "partial_catalog"))
         # filter out invalid campaigns
         for campaign_id in list(inventory_data.keys()):
             if inventory_data[campaign_id]["game"] is None:
