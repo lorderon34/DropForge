@@ -58,6 +58,8 @@ class DashboardLayoutTests(unittest.TestCase):
             campaign=campaign,
             rewards_text=lambda: reward,
             progress=0.517,
+            real_current_minutes=30,
+            required_minutes=58,
             remaining_minutes=28,
         )
         self.gui.progress.display(drop, countdown=False)
@@ -149,6 +151,7 @@ class DashboardLayoutTests(unittest.TestCase):
         visible_text = [view.itemcget(i, "text") for i in view.find_all() if view.type(i) == "text"]
         self.assertIn("Marvel Rivals", visible_text)
         self.assertIn("48%", visible_text)
+        self.assertIn("30/58 min", visible_text)
         self.assertIn("3", visible_text)
         for button in view._buttons.values():
             self.assert_widget_visible(button, view)
