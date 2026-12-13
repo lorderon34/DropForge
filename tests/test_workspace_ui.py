@@ -119,6 +119,10 @@ class WorkspaceUITests(TestCase):
         g._twitch.settings.priority = []
         g.overview.refresh()
         self.assertIsNone(g.overview._featured)
+        g._twitch.inventory = [
+            SimpleNamespace(**{**vars(campaign), "game": SimpleNamespace(name=str(i)), "progress": 0})
+            for i in range(3)
+        ] + [campaign]
         g._twitch.settings.priority = ["Game"]
         g.overview.refresh()
         self.assertIs(g.overview._featured, campaign)
@@ -133,6 +137,7 @@ class WorkspaceUITests(TestCase):
                       if g.overview.type(i) == "text"]
             self.assertIn(expected, labels)
             self.assertIn("25%", labels)
+            self.assertIs(g._twitch.inventory[-1], campaign)
             self.assertIn("Reward", labels)
 
     def test_dashboard_keeps_one_button_command_across_redraws(self):

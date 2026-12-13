@@ -611,6 +611,7 @@ class Twitch:
             await self._session.close()
             self._session = None
         self._drops.clear()
+        self._campaigns.clear()
         self.channels.clear()
         self.inventory.clear()
         self._auth_state.clear()
@@ -1161,15 +1162,15 @@ class Twitch:
                     )
                     user = (context.get("data") or {}).get("currentUser") or {}
                     session = user.get("dropCurrentSession") or {}
-                except (GQLException, RequestException):
+                except (GQLException, RequestException, aiohttp.ContentTypeError):
                     session = {}
                 if (self.watching_channel.get_with_default(None) is channel
                         and revision == self._progress_revision):
                     updated = self._record_drop_progress(
                         session.get("dropID"), session.get("currentMinutesWatched"), channel
                     )
-                    self.progress_waiting = not updated
-                    if not updated or monotonic() - self._last_progress_advance >= 90:
+                    self.progress_waiting = not updated or monotonic() - self._last_progress_advance >= 90
+                    if self.progress_waiting:
                         await self._refresh_inventory_minutes(channel)
             if (self.watching_channel.get_with_default(None) is channel
                     and monotonic() - self._last_progress_advance >= 15 * 60):
@@ -1496,11 +1497,14 @@ class Twitch:
         before = drop.real_current_minutes
         if minutes < before:
             return False
-        drop.update_minutes(minutes)
+        if minutes > before:
+            drop.update_minutes(minutes)
         if channel is None or not drop.can_earn(channel):
             return False
         if drop.real_current_minutes > before:
             self._last_progress_advance = monotonic()
+        if minutes == before and self.gui.progress._drop is drop:
+            return True
         self._progress_revision += 1
         self.progress_waiting = False
         drop.display()
@@ -1698,10 +1702,12 @@ class Twitch:
         )
         fetched_data = {}
         for response in response_list:
-            details = ((response.get("data") or {}).get("user") or {}).get("dropCampaign")
+            details = (((response or {}).get("data") or {}).get("user") or {}).get("dropCampaign")
             if details and details.get("id") in campaign_ids:
                 cid = details["id"]
                 fetched_data[cid] = self._merge_data(campaign_ids[cid], details)
+        if len(fetched_data) != len(campaign_ids):
+            self._catalog_incomplete = True
         return fetched_data
 
     async def fetch_inventory(self) -> None:
@@ -1712,7 +1718,11 @@ class Twitch:
         inventory = ((response.get("data") or {}).get("currentUser") or {}).get("inventory")
         if not isinstance(inventory, dict) or "dropCampaignsInProgress" not in inventory:
             raise GQLException("Inventory unavailable")
-        ongoing_campaigns: list[JsonType] = inventory["dropCampaignsInProgress"] or []
+        ongoing_campaigns = inventory["dropCampaignsInProgress"]
+        if ongoing_campaigns is None and not self.inventory:
+            ongoing_campaigns = []
+        if not isinstance(ongoing_campaigns, list) or not isinstance(inventory.get("gameEventDrops"), list):
+            raise GQLException("Incomplete Twitch inventory")
         # this contains claimed benefit edge IDs, not drop IDs
         claimed_benefits: dict[str, datetime] = {
             b["id"]: timestamp(b["lastAwardedAt"]) for b in inventory["gameEventDrops"]
@@ -1794,7 +1804,10 @@ class Twitch:
         campaigns.sort(key=lambda c: c.upcoming and c.starts_at or c.ends_at)
         campaigns.sort(key=lambda c: c.eligible, reverse=True)
 
+        # A reply for the previous catalog may still be in flight.
+        self._progress_revision += 1
         self._drops.clear()
+        self._campaigns.clear()
         self.gui.inv.clear()
         self.inventory.clear()
         self._mnt_triggers.clear()

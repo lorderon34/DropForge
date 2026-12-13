@@ -2358,6 +2358,7 @@ class InventoryOverview:
         self._cache: ImageCache = manager._cache
         self._settings: Settings = manager._twitch.settings
         self._agenda: CampaignAgendaDialog | None = None
+        self._catalog_rows: dict[DropsCampaign, int] = {}
         self._pending_cards = deque()
         self._card_task = None
         self._pending_reveal = None
@@ -2469,6 +2470,7 @@ class InventoryOverview:
         self._canvas.configure(xscrollcommand=xscroll.set, yscrollcommand=yscroll.set)
         self._canvas.bind("<Configure>", self._canvas_update)
         self._main_frame = ttk.Frame(self._canvas)
+        self._main_frame.bind("<Configure>", self._resize_scroll_region)
         self._canvas.bind(
             "<Enter>", lambda e: self._canvas.bind_all("<MouseWheel>", self._on_mousewheel)
         )
@@ -2484,9 +2486,7 @@ class InventoryOverview:
         # Canvas background needs manual control
         self._canvas.configure(bg=bg)
 
-    def _update_visibility(self, campaign: DropsCampaign):
-        # True if the campaign is supposed to show, False makes it hidden.
-        frame = self._campaigns[campaign]["frame"]
+    def _matches_filters(self, campaign: DropsCampaign) -> bool:
         not_linked = bool(self._filters["not_linked"].get())
         expired = bool(self._filters["expired"].get())
         excluded = bool(self._filters["excluded"].get())
@@ -2494,7 +2494,7 @@ class InventoryOverview:
         finished = bool(self._filters["finished"].get())
         priority_only = self._settings.priority_mode is PriorityMode.PRIORITY_ONLY
         search_query = self._search_var.get()
-        if (
+        return (
             campaign_matches_search(campaign, search_query)
             and campaign.required_minutes > 0  # don't show sub-only campaigns
             and (not_linked or campaign.eligible)
@@ -2508,7 +2508,11 @@ class InventoryOverview:
                 show_excluded=excluded,
             )
             and (finished or not campaign.finished)
-        ):
+        )
+
+    def _update_visibility(self, campaign: DropsCampaign):
+        frame = self._campaigns[campaign]["frame"]
+        if self._matches_filters(campaign):
             frame.grid()
         else:
             frame.grid_remove()
@@ -2524,11 +2528,13 @@ class InventoryOverview:
     def _on_tab_switched(self, event: tk.Event[ttk.Notebook]) -> None:
         if self._manager.tabs.current_tab() == 1:
             self.refresh()
-            self._start_pending_cards()
 
     def set_catalog(self, campaigns):
-        self._pending_cards.extend(campaigns)
-        self._start_pending_cards()
+        for campaign in campaigns:
+            self._catalog_rows.setdefault(campaign, len(self._catalog_rows))
+        self._schedule_agenda_refresh()
+        if self._manager.tabs.current_tab() == 1:
+            self.refresh()
 
     def _start_pending_cards(self):
         if (self._pending_cards and self._manager.tabs.current_tab() == 1
@@ -2560,6 +2566,14 @@ class InventoryOverview:
         return (status_text, status_color)
 
     def refresh(self):
+        self._pending_cards = deque(
+            campaign for campaign in self._catalog_rows
+            if campaign not in self._campaigns and campaign is not self._pending_reveal
+            and self._matches_filters(campaign)
+        )
+        if self._pending_reveal is not None and self._pending_reveal not in self._campaigns:
+            self._pending_cards.appendleft(self._pending_reveal)
+        self._start_pending_cards()
         for campaign in self._campaigns:
             # status
             status_label = self._campaigns[campaign]["status"]
@@ -2580,7 +2594,7 @@ class InventoryOverview:
         self._count_label.config(
             text=_("gui", "inventory", "visible_count").format(
                 visible=visible,
-                total=len(self._campaigns),
+                total=len(self._catalog_rows),
             )
         )
 
@@ -2610,7 +2624,7 @@ class InventoryOverview:
 
     def _update_deadline_radar(self) -> None:
         candidates = rank_deadline_candidates(
-            self._campaigns,
+            self._catalog_rows,
             excluded_games=self._settings.exclude,
             limit=None,
         )
@@ -2756,7 +2770,7 @@ class InventoryOverview:
         ttk.Button(
             actions,
             text=_("gui", "inventory", "radar", "focus"),
-            command=lambda campaign=campaign: self._focus_campaign(campaign),
+            command=lambda campaign=campaign: self._reveal_agenda_campaign(campaign),
         ).grid(column=1, row=0, sticky="ew", padx=(3, 0))
 
     def _open_agenda(self) -> None:
@@ -2765,7 +2779,7 @@ class InventoryOverview:
             self._agenda.table.focus_set()
         else:
             self._agenda = CampaignAgendaDialog(
-                self._canvas.winfo_toplevel(), lambda: (*self._campaigns, *self._pending_cards),
+                self._canvas.winfo_toplevel(), self._catalog_rows.keys,
                 self._reveal_agenda_campaign
             )
 
@@ -2775,8 +2789,9 @@ class InventoryOverview:
 
     def _reveal_agenda_campaign(self, campaign: DropsCampaign) -> None:
         if campaign not in self._campaigns:
-            if campaign in self._pending_cards:
-                self._pending_cards.remove(campaign)
+            if campaign in self._catalog_rows:
+                if campaign in self._pending_cards:
+                    self._pending_cards.remove(campaign)
                 self._pending_cards.appendleft(campaign)
                 self._pending_reveal = campaign
                 self._start_pending_cards()
@@ -2804,6 +2819,9 @@ class InventoryOverview:
         if frame.winfo_manager() and bounds and bounds[3] > 0:
             self._canvas.yview_moveto(max(0.0, frame.winfo_y() / bounds[3]))
 
+    def _resize_scroll_region(self, event):
+        self._canvas.configure(scrollregion=self._canvas.bbox("all"))
+
     def _canvas_update(self, event: tk.Event[tk.Canvas] | None = None):
         self._canvas.update_idletasks()
         self._canvas.configure(scrollregion=self._canvas.bbox("all"))
@@ -2825,7 +2843,8 @@ class InventoryOverview:
             borderwidth=1,
             padding=10,
         )
-        campaign_frame.grid(column=0, row=len(self._campaigns), sticky="nsew", padx=2, pady=5)
+        row = self._catalog_rows.setdefault(campaign, len(self._catalog_rows))
+        campaign_frame.grid(column=0, row=row, sticky="nsew", padx=2, pady=5)
         campaign_frame.rowconfigure(4, weight=1)
         campaign_frame.columnconfigure(1, weight=1)
         campaign_frame.columnconfigure(3, weight=10000)
@@ -2992,6 +3011,7 @@ class InventoryOverview:
             child.destroy()
         self._drops.clear()
         self._campaigns.clear()
+        self._catalog_rows.clear()
         self._schedule_agenda_refresh()
         self._update_deadline_radar()
         self._update_visible_count()
@@ -3038,11 +3058,10 @@ class InventoryOverview:
     def update_drop(self, drop: TimedDrop) -> None:
         self._schedule_agenda_refresh()
         label = self._drops.get(drop.id)
-        if label is None:
+        if label is not None:
+            self.update_progress(drop, label)
+        if self._manager.tabs.current_tab() == 1:
             self._update_deadline_radar()
-            return
-        self.update_progress(drop, label)
-        self._update_deadline_radar()
 
 
 def proxy_validate(entry: PlaceholderEntry, settings: Settings) -> bool:

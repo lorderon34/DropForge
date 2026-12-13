@@ -117,6 +117,22 @@ class InventorySearchUiTests(unittest.TestCase):
         self.root.destroy()
         _.set_language(self.previous_language)
 
+    def test_filtered_catalog_keeps_radar_and_loads_only_matching_cards(self):
+        async def run():
+            self.inventory.clear()
+            self.settings.priority = ["Visible"]
+            visible, hidden = FakeCampaign("Visible"), FakeCampaign("Hidden")
+            hidden.name = "Hidden campaign"
+            self.inventory.set_catalog([visible, hidden])
+            await self.inventory._card_task
+            self.assertEqual(list(self.inventory._campaigns), [visible])
+            self.assertIn(hidden, [item.campaign for item in self.inventory._deadline_candidates])
+            self.inventory._search_var.set("Hidden")
+            await self.inventory._card_task
+            self.assertIn(hidden, self.inventory._campaigns)
+            self.assertEqual(self.settings.priority, ["Visible"])
+        asyncio.run(run())
+
     def test_hidden_catalog_opens_and_reveals_requested_campaign(self):
         async def run():
             tabs = self.manager.tabs
@@ -124,8 +140,9 @@ class InventorySearchUiTests(unittest.TestCase):
             first, second = FakeCampaign("One"), FakeCampaign("Two")
             self.inventory.set_catalog([first, second])
             self.assertIsNone(self.inventory._card_task)
-            tabs.current_tab.return_value = 1
             self.inventory._reveal_agenda_campaign(second)
+            tabs.current_tab.return_value = 1
+            self.inventory._on_tab_switched(None)
             self.assertIs(self.inventory._pending_cards[0], second)
             await self.inventory._card_task
             self.assertIn(second, self.inventory._campaigns)

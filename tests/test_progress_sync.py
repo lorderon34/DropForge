@@ -70,6 +70,44 @@ class ProgressSyncTests(IsolatedAsyncioTestCase):
         self.assertFalse(t.progress_waiting)
         t._drops["b"].display.assert_called_once()
 
+    async def test_unchanged_minutes_do_not_restart_display(self):
+        t = self.twitch
+        t.gui.progress._drop = t._drops["b"]
+        t._last_progress_advance -= 100
+        await self.poll({"dropCurrentSession": {"dropID": "b", "currentMinutesWatched": 1}})
+        t._drops["b"].display.assert_not_called()
+        self.assertTrue(t.progress_waiting)
+
+    async def test_channel_changed_while_fetching_minutes(self):
+        t = self.twitch
+        async def switch(*args, **kwargs):
+            t.watching_channel.get_with_default.return_value = Mock()
+            return {"data": {"currentUser": {"inventory": {"dropCampaignsInProgress": [
+                {"timeBasedDrops": [{"id": "b", "self": {"currentMinutesWatched": 5}}]}
+            ]}}}}
+        t.gql_request = AsyncMock(side_effect=switch)
+        await t._refresh_inventory_minutes(self.channel)
+        t.gql_request.assert_awaited_once()
+        self.assertEqual(t._drops["b"].current_minutes, 1)
+
+    async def test_missing_campaign_details_mark_catalog_incomplete(self):
+        t = self.twitch
+        t.get_auth = AsyncMock(return_value=SimpleNamespace(user_id=1))
+        t.gql_request = AsyncMock(return_value=[
+            {"data": {"user": {"dropCampaign": {"id": "a"}}}}, {"data": {"user": None}}])
+        data = await t.fetch_campaigns([("a", {"id": "a"}), ("b", {"id": "b"})])
+        self.assertEqual(list(data), ["a"])
+        self.assertTrue(t._catalog_incomplete)
+
+    async def test_partial_inventory_keeps_existing_drops(self):
+        t = self.twitch
+        t.gql_request = AsyncMock(return_value={"data": {"currentUser": {
+            "inventory": {"dropCampaignsInProgress": []}}}})
+        with self.assertRaises(GQLException):
+            await t.fetch_inventory()
+        self.assertEqual(list(t._drops), ["a", "b"])
+        t.gui.inv.clear.assert_not_called()
+
     async def test_catalog_service_error_keeps_inventory_and_schedules_retry(self):
         t = self.twitch
         record = {"id": "a", "game": {"name": "Game"}}
@@ -79,7 +117,7 @@ class ProgressSyncTests(IsolatedAsyncioTestCase):
             GQLException("service error"),
         ])
         t.settings = SimpleNamespace(dump=False)
-        t._campaigns = {}
+        t._campaigns = {'old': Mock()}
         t._mnt_triggers = deque()
         t._mnt_task = None
         t.inventory = []
@@ -91,6 +129,7 @@ class ProgressSyncTests(IsolatedAsyncioTestCase):
             await t.fetch_inventory()
         await t._mnt_task
         self.assertEqual(t.inventory, [campaign])
+        self.assertEqual(t._campaigns, {'a': campaign})
         self.assertTrue(t._catalog_incomplete)
         t.gui.inv.set_catalog.assert_called_once_with([campaign])
 

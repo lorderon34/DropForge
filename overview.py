@@ -185,6 +185,11 @@ class Overview(tk.Canvas):
             return (c.eligible and name not in settings.exclude
                     and (not priority_only or name in settings.priority))
         campaign = drop.campaign if drop else next((c for c in campaigns if allowed(c)), None)
+        # Keep the featured campaign visible in the three-row summary.
+        for index, candidate in enumerate(campaigns):
+            if candidate is campaign:
+                campaigns.insert(0, campaigns.pop(index))
+                break
         self._featured = campaign
         self._art(getattr(campaign, "image_url", None))
         paused = getattr(m._twitch, "observer_paused", False)
